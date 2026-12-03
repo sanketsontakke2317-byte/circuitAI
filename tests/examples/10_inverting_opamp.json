@@ -1,0 +1,30 @@
+{
+  "id": "10_inverting_opamp",
+  "prompt": "Inverting op-amp with gain of 10",
+  "expectedNetlist": {
+    "name": "Inverting Op-Amp Amplifier",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "0.5", "unit": "V" },
+      { "id": "RIN", "type": "resistor", "value": "1", "unit": "kohm" },
+      { "id": "RF", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "U1", "type": "opamp", "value": "100000", "unit": "gain" },
+      { "id": "RL", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "RIN.pin1"] },
+      { "name": "V_INV", "connections": ["RIN.pin2", "RF.pin1", "U1.inverting"] },
+      { "name": "VOUT", "connections": ["U1.output", "RF.pin2", "RL.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "U1.non_inverting", "RL.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 0.5,
+    "vout": -5.0,
+    "totalCurrentMa": 0.5,
+    "toleranceV": 0.1,
+    "toleranceMa": 0.05
+  }
+}

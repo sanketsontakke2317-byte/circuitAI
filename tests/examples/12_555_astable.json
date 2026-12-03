@@ -1,0 +1,30 @@
+{
+  "id": "12_555_astable",
+  "prompt": "555 timer astable oscillator with 5V supply",
+  "expectedNetlist": {
+    "name": "555 Timer Astable Oscillator",
+    "analysisType": "transient",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "5", "unit": "V" },
+      { "id": "R1", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "R2", "type": "resistor", "value": "47", "unit": "kohm" },
+      { "id": "C1", "type": "capacitor", "value": "10", "unit": "uF" },
+      { "id": "U1", "type": "timer555", "value": "5", "unit": "V" },
+      { "id": "RL", "type": "resistor", "value": "1", "unit": "kohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VCC", "connections": ["V1.positive", "R1.pin1", "U1.vcc"] },
+      { "name": "DISCH", "connections": ["R1.pin2", "R2.pin1", "U1.disch"] },
+      { "name": "TIMING", "connections": ["R2.pin2", "C1.pin1", "U1.thresh", "U1.trig"] },
+      { "name": "VOUT", "connections": ["U1.out", "RL.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "C1.pin2", "U1.gnd", "RL.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 5.0,
+    "vout": 3.0,
+    "toleranceV": 0.5
+  }
+}

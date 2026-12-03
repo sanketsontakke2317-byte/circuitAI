@@ -1,0 +1,26 @@
+{
+  "id": "03_rc_low_pass",
+  "prompt": "RC low-pass filter at 1kHz",
+  "expectedNetlist": {
+    "name": "1kHz RC Low-Pass Filter",
+    "analysisType": "ac",
+    "frequencyHz": 1000,
+    "components": [
+      { "id": "V1", "type": "ac_source", "value": "5", "unit": "V", "frequencyHz": 1000 },
+      { "id": "R1", "type": "resistor", "value": "1.59", "unit": "kohm" },
+      { "id": "C1", "type": "capacitor", "value": "100", "unit": "nF" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "R1.pin1"] },
+      { "name": "VOUT", "connections": ["R1.pin2", "C1.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "C1.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 5.0,
+    "vout": 3.54,
+    "toleranceV": 0.15
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "08_half_wave_rectifier",
+  "prompt": "Half-wave rectifier with 12V AC source and 1k load",
+  "expectedNetlist": {
+    "name": "Half-Wave Rectifier",
+    "analysisType": "ac",
+    "frequencyHz": 50,
+    "components": [
+      { "id": "V1", "type": "ac_source", "value": "12", "unit": "V", "frequencyHz": 50 },
+      { "id": "D1", "type": "diode", "value": "0.7", "unit": "V" },
+      { "id": "RL", "type": "resistor", "value": "1", "unit": "kohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "D1.anode"] },
+      { "name": "VOUT", "connections": ["D1.cathode", "RL.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "RL.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 12.0,
+    "vout": 11.28,
+    "totalCurrentMa": 11.28,
+    "toleranceV": 0.4,
+    "toleranceMa": 1.0
+  }
+}

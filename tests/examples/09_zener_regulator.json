@@ -1,0 +1,28 @@
+{
+  "id": "09_zener_regulator",
+  "prompt": "5.1V Zener diode shunt voltage regulator from 12V supply with 1k load",
+  "expectedNetlist": {
+    "name": "5.1V Zener Regulator",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "12", "unit": "V" },
+      { "id": "RS", "type": "resistor", "value": "220", "unit": "ohm" },
+      { "id": "DZ1", "type": "zener", "value": "5.1", "unit": "V" },
+      { "id": "RL", "type": "resistor", "value": "1", "unit": "kohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "RS.pin1"] },
+      { "name": "VOUT", "connections": ["RS.pin2", "DZ1.cathode", "RL.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "DZ1.anode", "RL.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 12.0,
+    "vout": 5.15,
+    "totalCurrentMa": 31.1,
+    "toleranceV": 0.25,
+    "toleranceMa": 2.0
+  }
+}

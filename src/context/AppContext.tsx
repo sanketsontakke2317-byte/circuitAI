@@ -10,9 +10,18 @@ export type SimulationTabName =
   | 'AI Explanation'
   | 'Calculation';
 
+export interface CircuitVersionEntry {
+  id: string;
+  label: string;
+  timestamp: string;
+  circuit: CircuitModel;
+}
+
 interface AppState {
   circuit: CircuitModel | null;
   setCircuit: (circuit: CircuitModel | null) => void;
+  updateCircuitPositions: (id: string, position: { x: number; y: number }) => void;
+  renameCircuit: (name: string) => void;
   simulationResults: any | null;
   setSimulationResults: (results: any | null) => void;
   isSimulating: boolean;
@@ -23,11 +32,24 @@ interface AppState {
   validationErrors: Array<{ message: string; componentId?: string }>;
   setValidationErrors: React.Dispatch<React.SetStateAction<Array<{ message: string; componentId?: string }>>>;
   validateCircuit: (targetCircuit?: CircuitModel | null) => Array<{ message: string; componentId?: string }>;
-  loadValidateAndSimulate: (newCircuit: CircuitModel) => void;
+  loadValidateAndSimulate: (
+    newCircuit: CircuitModel,
+    options?: { versionLabel?: string; skipHistory?: boolean }
+  ) => void;
+  versions: CircuitVersionEntry[];
+  historyIndex: number;
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => void;
+  redo: () => void;
+  jumpToVersion: (index: number) => void;
   pendingComponent: string | null;
   setPendingComponent: (type: string | null) => void;
   activeSimulationTab: SimulationTabName;
   setActiveSimulationTab: (tab: SimulationTabName) => void;
+  lastSavedAt: string | null;
+  markSaved: (isoTimestamp?: string) => void;
+  hasUnsavedChanges: boolean;
 }
 
 const AppContext = createContext<AppState | undefined>(undefined);
@@ -40,6 +62,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [validationErrors, setValidationErrors] = useState<Array<{ message: string; componentId?: string }>>([]);
   const [pendingComponent, setPendingComponent] = useState<string | null>(null);
   const [activeSimulationTab, setActiveSimulationTab] = useState<SimulationTabName>('Simulation Results');
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [versions, setVersions] = useState<CircuitVersionEntry[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
 
   const skipAutoResetRef = useRef(false);
 
@@ -47,7 +73,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     void initializeCircuitDatabase();
   }, []);
 
-  // Clear stale errors/results when user manually edits the schematic
+  // Clear stale errors/results when user manually edits the electrical schematic
   useEffect(() => {
     if (skipAutoResetRef.current) {
       skipAutoResetRef.current = false;
@@ -55,7 +81,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     setValidationErrors([]);
     setSimulationResults(null);
+    if (circuit) {
+      setHasUnsavedChanges(true);
+    } else {
+      setHasUnsavedChanges(false);
+    }
   }, [circuit]);
+
+  const markSaved = (isoTimestamp?: string) => {
+    setLastSavedAt(isoTimestamp || new Date().toISOString());
+    setHasUnsavedChanges(false);
+  };
+
+  const updateCircuitPositions = (id: string, position: { x: number; y: number }) => {
+    if (!circuit) return;
+    skipAutoResetRef.current = true;
+    setHasUnsavedChanges(true);
+    setCircuit({
+      ...circuit,
+      components: circuit.components.map((c) => (c.id === id ? { ...c, position } : c)),
+    });
+  };
+
+  const renameCircuit = (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || !circuit) return;
+    skipAutoResetRef.current = true;
+    setHasUnsavedChanges(true);
+    setCircuit({ ...circuit, name: trimmed });
+  };
 
   const validateCircuit = (
     targetCircuit?: CircuitModel | null
@@ -118,17 +172,38 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return errors;
   };
 
-  const loadValidateAndSimulate = (newCircuit: CircuitModel) => {
+  const loadValidateAndSimulate = (
+    newCircuit: CircuitModel,
+    options?: { versionLabel?: string; skipHistory?: boolean }
+  ) => {
     skipAutoResetRef.current = true;
     setSelectedComponent(null);
+    setPendingComponent(null);
     setCircuit(newCircuit);
     setIsSimulating(true);
+
+    if (!options?.skipHistory) {
+      const entry: CircuitVersionEntry = {
+        id: `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        label: options?.versionLabel || newCircuit.name || 'Circuit',
+        timestamp: new Date().toISOString(),
+        circuit: newCircuit,
+      };
+      setVersions((prev) => {
+        const sliced = historyIndex >= 0 ? prev.slice(0, historyIndex + 1) : prev;
+        const next = [...sliced, entry].slice(-25);
+        setHistoryIndex(next.length - 1);
+        return next;
+      });
+    }
 
     const errors = validateCircuit(newCircuit);
     if (errors.length > 0) {
       setSimulationResults({ error: errors[0].message, status: 'Error' });
       setIsSimulating(false);
-      void saveCircuitRecord(newCircuit, { error: errors[0].message, status: 'Error' });
+      void saveCircuitRecord(newCircuit, { error: errors[0].message, status: 'Error' }).then((rec) => {
+        markSaved(rec.savedAt);
+      });
       return;
     }
 
@@ -139,9 +214,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     void saveCircuitRecord(
       newCircuit,
       results,
-      results?.calculations || [],
-      results?.explanation || newCircuit.explanation
-    );
+      results && 'calculations' in results ? results.calculations : [],
+      (results && 'explanation' in results ? results.explanation : undefined) || newCircuit.explanation
+    ).then((rec) => {
+      markSaved(rec.savedAt);
+    });
+  };
+
+  const jumpToVersion = (index: number) => {
+    if (index < 0 || index >= versions.length) return;
+    setHistoryIndex(index);
+    loadValidateAndSimulate(versions[index].circuit, { skipHistory: true });
+  };
+
+  const undo = () => {
+    if (historyIndex > 0) {
+      jumpToVersion(historyIndex - 1);
+    }
+  };
+
+  const redo = () => {
+    if (historyIndex >= 0 && historyIndex < versions.length - 1) {
+      jumpToVersion(historyIndex + 1);
+    }
   };
 
   const updateComponentProperty = (id: string, property: string, value: any) => {
@@ -170,6 +265,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       value={{
         circuit,
         setCircuit,
+        updateCircuitPositions,
+        renameCircuit,
         simulationResults,
         setSimulationResults,
         isSimulating,
@@ -181,10 +278,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setValidationErrors,
         validateCircuit,
         loadValidateAndSimulate,
+        versions,
+        historyIndex,
+        canUndo: historyIndex > 0,
+        canRedo: historyIndex >= 0 && historyIndex < versions.length - 1,
+        undo,
+        redo,
+        jumpToVersion,
         pendingComponent,
         setPendingComponent,
         activeSimulationTab,
         setActiveSimulationTab,
+        lastSavedAt,
+        markSaved,
+        hasUnsavedChanges,
       }}
     >
       {children}

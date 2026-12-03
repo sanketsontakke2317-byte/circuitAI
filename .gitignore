@@ -1,5 +1,6 @@
-# Logs
-logs
+# Logs & Caches
+logs/
+cache/
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -7,12 +8,17 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Python / Node / Env
+venv/
+__pycache__/
+*.pyc
 node_modules
 dist
 dist-ssr
 *.local
 .env
 .env.*
+!.env.example
 
 # Editor directories and files
 .vscode/*

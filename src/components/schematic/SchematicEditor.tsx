@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
   Controls,
@@ -11,30 +11,87 @@ import {
   ConnectionMode,
   type ReactFlowInstance,
   type Node,
-  type Edge
+  type Edge,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import {
+  MousePointer,
+  Hand,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+  Crosshair,
+  Maximize2,
+  Minimize2,
+  Sparkles,
+  Check,
+  X,
+} from 'lucide-react';
 import { useAppContext } from '../../context/AppContext';
 import { getComponentDefinition } from '../../database/componentsDb';
+import { getTemplateById } from '../../database/circuitTemplates';
+import { instantiateTemplate } from '../../services/circuitSynthesizer';
 import { SchematicNodeTypes } from './ComponentNodes';
 
+const STARTER_TEMPLATE_IDS = [
+  'basic-voltage-divider',
+  'basic-led-5v',
+  'int-full-wave-bridge',
+  'adv-opamp-inverting',
+  'adv-555-astable-led-blinker',
+];
+
+const EMPTY_PARAMS = {
+  voltages: [],
+  resistances: [],
+  capacitances: [],
+  inductances: [],
+  frequencies: [],
+};
+
+const snapToGrid = (val: number) => Math.round(val / 24) * 24;
+
 const SchematicEditorInner = () => {
-  const { circuit, setCircuit, simulationResults, setSelectedComponent, validationErrors, pendingComponent, setPendingComponent } = useAppContext();
+  const {
+    circuit,
+    setCircuit,
+    updateCircuitPositions,
+    simulationResults,
+    selectedComponent,
+    setSelectedComponent,
+    validationErrors,
+    pendingComponent,
+    setPendingComponent,
+    loadValidateAndSimulate,
+  } = useAppContext();
+
+  const containerRef = useRef<HTMLDivElement>(null);
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [reactFlowInstance, setReactFlowInstance] = useState<ReactFlowInstance | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const [zoomLevel, setZoomLevel] = useState(1);
+  const [toolMode, setToolMode] = useState<'select' | 'pan'>('select');
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   const isSyncingFromScrollRef = useRef(false);
   const isSyncingFromViewportRef = useRef(false);
   const extraOffsetRef = useRef({ x: 0, y: 0 });
-  
+
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  useEffect(() => {
     if (circuit) {
-      const newNodes = circuit.components.map(comp => {
+      const newNodes = circuit.components.map((comp) => {
         let valueStr = '';
         if (comp.type.includes('resistor') || comp.type === 'potentiometer' || comp.type === 'ldr' || comp.type === 'thermistor') {
           const r = Number(comp.properties.resistance || 0);
@@ -54,14 +111,21 @@ const SchematicEditorInner = () => {
         } else if (comp.type === 'zener' && comp.properties.zenerVoltage) {
           valueStr = `${comp.properties.zenerVoltage}V`;
         }
-        
-        const hasError = validationErrors.some(err => err.componentId === comp.id);
-        
+
+        const hasError = validationErrors.some((err) => err.componentId === comp.id);
+
         return {
           id: comp.id,
-          type: (comp.type in SchematicNodeTypes ? comp.type : 'resistor'),
+          type: comp.type in SchematicNodeTypes ? comp.type : 'resistor',
           position: comp.position,
-          data: { label: comp.label, value: valueStr, hasError }
+          data: {
+            label: comp.label,
+            value: valueStr,
+            hasError,
+            isSelected: selectedComponent === comp.id,
+            closed: comp.properties.closed,
+            position: comp.properties.position,
+          },
         };
       });
 
@@ -72,7 +136,7 @@ const SchematicEditorInner = () => {
         target: conn.target,
         targetHandle: conn.targetPin,
         type: 'step',
-        style: { strokeWidth: 2, stroke: '#1f2937' }
+        style: { strokeWidth: 2, stroke: '#1e293b' },
       }));
 
       setNodes(newNodes);
@@ -81,15 +145,60 @@ const SchematicEditorInner = () => {
       setNodes([]);
       setEdges([]);
     }
-  }, [circuit, setNodes, setEdges, validationErrors]);
+  }, [circuit, setNodes, setEdges, validationErrors, selectedComponent]);
+
+  const placeComponentAt = useCallback(
+    (typeOrId: string, clientX: number, clientY: number) => {
+      if (!reactFlowInstance) return;
+      const def = getComponentDefinition(typeOrId);
+      const compType = def?.type || typeOrId;
+
+      const position = reactFlowInstance.screenToFlowPosition({ x: clientX, y: clientY });
+      const snappedPosition = { x: snapToGrid(position.x), y: snapToGrid(position.y) };
+
+      const existingCount = circuit?.components.filter((c) => c.type === compType).length || 0;
+      const prefix = def?.kicadRefPrefix || compType.slice(0, 1).toUpperCase();
+      const label = compType === 'ground' ? 'GND' : `${prefix}${existingCount + 1}`;
+      const newId = `${compType}_${Date.now()}_${existingCount + 1}`;
+
+      const newComponent = {
+        id: newId,
+        type: compType,
+        position: snappedPosition,
+        label,
+        properties: def
+          ? { ...def.defaultProperties }
+          : compType === 'resistor'
+          ? { resistance: 1000 }
+          : compType === 'dcSource'
+          ? { voltage: 5 }
+          : {},
+      };
+
+      if (circuit) {
+        setCircuit({
+          ...circuit,
+          components: [...circuit.components, newComponent],
+        });
+      } else {
+        setCircuit({
+          id: `circuit_${Date.now()}`,
+          name: 'New Circuit',
+          components: [newComponent],
+          connections: [],
+        });
+      }
+      setSelectedComponent(newId);
+    },
+    [circuit, reactFlowInstance, setCircuit, setSelectedComponent]
+  );
 
   const onConnect = useCallback(
     (params: any) => {
-      // Normalize handle IDs (remove -t suffix if they dragged to a target handle)
       const sourceHandle = params.sourceHandle?.replace('-t', '') || 'right';
       const targetHandle = params.targetHandle?.replace('-t', '') || 'left';
-      
-      const newEdge = { ...params, sourceHandle, targetHandle, type: 'step', style: { strokeWidth: 2, stroke: '#1f2937' } };
+
+      const newEdge = { ...params, sourceHandle, targetHandle, type: 'step', style: { strokeWidth: 2, stroke: '#1e293b' } };
       setEdges((eds) => addEdge(newEdge, eds));
       if (circuit) {
         setCircuit({
@@ -100,9 +209,9 @@ const SchematicEditorInner = () => {
               source: params.source,
               sourcePin: sourceHandle,
               target: params.target,
-              targetPin: targetHandle
-            }
-          ]
+              targetPin: targetHandle,
+            },
+          ],
         });
       }
     },
@@ -112,36 +221,46 @@ const SchematicEditorInner = () => {
   const onEdgesDelete = useCallback(
     (edgesToDelete: any[]) => {
       if (circuit) {
-        const edgeIds = edgesToDelete.map(e => e.id);
+        const edgeIds = edgesToDelete.map((e) => e.id);
         const newConnections = circuit.connections.filter((conn, idx) => {
-           const id = `e-${conn.source}-${conn.target}-${idx}`;
-           return !edgeIds.includes(id);
+          const id = `e-${conn.source}-${conn.target}-${idx}`;
+          return !edgeIds.includes(id);
         });
         setCircuit({
           ...circuit,
-          connections: newConnections
+          connections: newConnections,
         });
       }
     },
     [circuit, setCircuit]
   );
-  
+
   const onNodesDelete = useCallback(
     (nodesToDelete: any[]) => {
       if (circuit) {
-        const nodeIds = nodesToDelete.map(n => n.id);
+        const nodeIds = nodesToDelete.map((n) => n.id);
         setCircuit({
           ...circuit,
-          components: circuit.components.filter(c => !nodeIds.includes(c.id)),
-          connections: circuit.connections.filter(conn => 
-            !nodeIds.includes(conn.source) && !nodeIds.includes(conn.target)
-          )
+          components: circuit.components.filter((c) => !nodeIds.includes(c.id)),
+          connections: circuit.connections.filter((conn) => !nodeIds.includes(conn.source) && !nodeIds.includes(conn.target)),
         });
         setSelectedComponent(null);
       }
     },
     [circuit, setCircuit, setSelectedComponent]
   );
+
+  const handleDeleteSelected = useCallback(() => {
+    if (!circuit || !selectedComponent) return;
+    setCircuit({
+      ...circuit,
+      components: circuit.components.filter((c) => c.id !== selectedComponent),
+      connections: circuit.connections.filter(
+        (conn) => conn.source !== selectedComponent && conn.target !== selectedComponent
+      ),
+    });
+    setSelectedComponent(null);
+  }, [circuit, selectedComponent, setCircuit, setSelectedComponent]);
 
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -151,121 +270,54 @@ const SchematicEditorInner = () => {
   const onDrop = useCallback(
     (event: React.DragEvent) => {
       event.preventDefault();
-
       const rawData = event.dataTransfer.getData('application/reactflow');
-      if (typeof rawData === 'undefined' || !rawData || !reactFlowInstance || !reactFlowWrapper.current) {
-        return;
-      }
-
-      const def = getComponentDefinition(rawData);
-      const type = def?.type || rawData;
-
-      const position = reactFlowInstance.screenToFlowPosition({
-        x: event.clientX,
-        y: event.clientY,
-      });
-
-      // Snap to grid (24px)
-      const snapToGrid = (val: number) => Math.round(val / 24) * 24;
-      const snappedPosition = {
-        x: snapToGrid(position.x),
-        y: snapToGrid(position.y),
-      };
-
-      const newId = `${type}_${Date.now()}`;
-      const newComponent = {
-        id: newId,
-        type: type,
-        position: snappedPosition,
-        label: def?.name.split('(')[0].trim() || (type.charAt(0).toUpperCase() + type.slice(1)),
-        properties: def ? { ...def.defaultProperties } : type === 'resistor' ? { resistance: 1000 } : type === 'dcSource' ? { voltage: 5 } : {}
-      };
-
-      if (circuit) {
-        setCircuit({
-           ...circuit,
-           components: [...circuit.components, newComponent]
-        });
-      } else {
-        setCircuit({
-           id: `circuit_${Date.now()}`,
-           name: "New Circuit",
-           components: [newComponent],
-           connections: []
-        });
-      }
+      if (!rawData || !reactFlowWrapper.current) return;
+      placeComponentAt(rawData, event.clientX, event.clientY);
     },
-    [circuit, setCircuit, reactFlowInstance]
+    [placeComponentAt]
   );
 
-  const onNodeClick = useCallback((_: any, node: any) => {
-    setSelectedComponent(node.id);
-  }, [setSelectedComponent]);
+  const onNodeClick = useCallback(
+    (_: any, node: any) => {
+      setSelectedComponent(node.id);
+    },
+    [setSelectedComponent]
+  );
 
-  const onPaneClick = useCallback((event: React.MouseEvent) => {
-    setSelectedComponent(null);
-
-    if (pendingComponent && reactFlowInstance) {
-      const def = getComponentDefinition(pendingComponent);
-      const compType = def?.type || pendingComponent;
-      const position = reactFlowInstance.screenToFlowPosition({
-        x: event.clientX,
-        y: event.clientY,
-      });
-
-      const snapToGrid = (val: number) => Math.round(val / 24) * 24;
-      const snappedPosition = {
-        x: snapToGrid(position.x),
-        y: snapToGrid(position.y),
-      };
-
-      const newId = `${compType}_${Date.now()}`;
-      const newComponent = {
-        id: newId,
-        type: compType,
-        position: snappedPosition,
-        label: def?.name.split('(')[0].trim() || (compType.charAt(0).toUpperCase() + compType.slice(1)),
-        properties: def ? { ...def.defaultProperties } : compType === 'resistor' ? { resistance: 1000 } : compType === 'dcSource' ? { voltage: 5 } : {}
-      };
-
-      if (circuit) {
-        setCircuit({
-           ...circuit,
-           components: [...circuit.components, newComponent]
-        });
-      } else {
-        setCircuit({
-           id: `circuit_${Date.now()}`,
-           name: "New Circuit",
-           components: [newComponent],
-           connections: []
-        });
+  const onPaneClick = useCallback(
+    (event: React.MouseEvent) => {
+      setSelectedComponent(null);
+      if (pendingComponent) {
+        placeComponentAt(pendingComponent, event.clientX, event.clientY);
+        setPendingComponent(null);
       }
-      
-      setPendingComponent(null);
-    }
-  }, [setSelectedComponent, pendingComponent, reactFlowInstance, circuit, setCircuit, setPendingComponent]);
+    },
+    [setSelectedComponent, pendingComponent, placeComponentAt, setPendingComponent]
+  );
 
-  const onNodeDragStop = useCallback((_: any, node: any) => {
-    if (circuit) {
-      setCircuit({
-        ...circuit,
-        components: circuit.components.map(c => 
-          c.id === node.id ? { ...c, position: node.position } : c
-        )
-      });
+  const onNodeDragStop = useCallback(
+    (_: any, node: any) => {
+      updateCircuitPositions(node.id, node.position);
+    },
+    [updateCircuitPositions]
+  );
+
+  const toggleFullscreen = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      void el.requestFullscreen?.();
+    } else {
+      void document.exitFullscreen?.();
     }
-  }, [circuit, setCircuit]);
+  };
 
   useLayoutEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
 
     const updateSize = () => {
-      setViewportSize({
-        width: el.clientWidth,
-        height: el.clientHeight,
-      });
+      setViewportSize({ width: el.clientWidth, height: el.clientHeight });
     };
 
     updateSize();
@@ -280,12 +332,7 @@ const SchematicEditorInner = () => {
     const MIN_HEIGHT = 1600;
 
     if (nodes.length === 0) {
-      return {
-        originX: 0,
-        originY: 0,
-        width: MIN_WIDTH,
-        height: MIN_HEIGHT,
-      };
+      return { originX: 0, originY: 0, width: MIN_WIDTH, height: MIN_HEIGHT };
     }
 
     let minX = Infinity;
@@ -311,7 +358,6 @@ const SchematicEditorInner = () => {
   const virtualWidth = Math.max(viewportSize.width + 400, workspaceBounds.width * zoomLevel);
   const virtualHeight = Math.max(viewportSize.height + 400, workspaceBounds.height * zoomLevel);
 
-  // Keep native scrollbars aligned when circuit bounds expand past negative coordinates
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el || !reactFlowInstance || isSyncingFromScrollRef.current) return;
@@ -352,58 +398,57 @@ const SchematicEditorInner = () => {
     }
 
     isSyncingFromScrollRef.current = true;
-    reactFlowInstance.setViewport({
-      x: nextX,
-      y: nextY,
-      zoom: currentViewport.zoom,
-    });
+    reactFlowInstance.setViewport({ x: nextX, y: nextY, zoom: currentViewport.zoom });
     requestAnimationFrame(() => {
       isSyncingFromScrollRef.current = false;
     });
   }, [reactFlowInstance, workspaceBounds]);
 
-  const handleMove = useCallback((_: any, viewport: { x: number; y: number; zoom: number }) => {
-    setZoomLevel(viewport.zoom);
-    if (isSyncingFromScrollRef.current) return;
+  const handleMove = useCallback(
+    (_: any, viewport: { x: number; y: number; zoom: number }) => {
+      setZoomLevel(viewport.zoom);
+      if (isSyncingFromScrollRef.current) return;
 
-    const el = scrollContainerRef.current;
-    if (!el) return;
+      const el = scrollContainerRef.current;
+      if (!el) return;
 
-    const rawScrollLeft = -workspaceBounds.originX * viewport.zoom - viewport.x;
-    const rawScrollTop = -workspaceBounds.originY * viewport.zoom - viewport.y;
+      const rawScrollLeft = -workspaceBounds.originX * viewport.zoom - viewport.x;
+      const rawScrollTop = -workspaceBounds.originY * viewport.zoom - viewport.y;
 
-    extraOffsetRef.current = {
-      x: rawScrollLeft < 0 ? -rawScrollLeft : 0,
-      y: rawScrollTop < 0 ? -rawScrollTop : 0,
-    };
+      extraOffsetRef.current = {
+        x: rawScrollLeft < 0 ? -rawScrollLeft : 0,
+        y: rawScrollTop < 0 ? -rawScrollTop : 0,
+      };
 
-    const targetScrollLeft = Math.max(0, rawScrollLeft);
-    const targetScrollTop = Math.max(0, rawScrollTop);
+      const targetScrollLeft = Math.max(0, rawScrollLeft);
+      const targetScrollTop = Math.max(0, rawScrollTop);
 
-    if (Math.abs(el.scrollLeft - targetScrollLeft) >= 1 || Math.abs(el.scrollTop - targetScrollTop) >= 1) {
-      isSyncingFromViewportRef.current = true;
-      el.scrollLeft = targetScrollLeft;
-      el.scrollTop = targetScrollTop;
-      requestAnimationFrame(() => {
-        isSyncingFromViewportRef.current = false;
-      });
-    }
-  }, [workspaceBounds]);
+      if (Math.abs(el.scrollLeft - targetScrollLeft) >= 1 || Math.abs(el.scrollTop - targetScrollTop) >= 1) {
+        isSyncingFromViewportRef.current = true;
+        el.scrollLeft = targetScrollLeft;
+        el.scrollTop = targetScrollTop;
+        requestAnimationFrame(() => {
+          isSyncingFromViewportRef.current = false;
+        });
+      }
+    },
+    [workspaceBounds]
+  );
+
+  const pendingDef = pendingComponent ? getComponentDefinition(pendingComponent) : undefined;
+  const starterTemplates = useMemo(
+    () => STARTER_TEMPLATE_IDS.map((id) => getTemplateById(id)).filter((t): t is NonNullable<typeof t> => Boolean(t)),
+    []
+  );
 
   return (
-    <div className="w-full h-full relative overflow-hidden">
+    <div ref={containerRef} className="w-full h-full relative overflow-hidden bg-white">
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="w-full h-full overflow-auto relative"
+        className={`w-full h-full overflow-auto relative ${pendingComponent ? 'cursor-crosshair' : ''}`}
       >
-        <div
-          style={{
-            width: `${virtualWidth}px`,
-            height: `${virtualHeight}px`,
-            position: 'relative',
-          }}
-        >
+        <div style={{ width: `${virtualWidth}px`, height: `${virtualHeight}px`, position: 'relative' }}>
           <div
             ref={reactFlowWrapper}
             className="sticky top-0 left-0"
@@ -434,67 +479,183 @@ const SchematicEditorInner = () => {
               panOnScroll={false}
               zoomOnScroll={false}
               preventScrolling={false}
-              panOnDrag={[1, 2]}
-              selectionOnDrag={true}
-              minZoom={0.1}
-              maxZoom={4}
+              panOnDrag={toolMode === 'pan' ? true : [1, 2]}
+              selectionOnDrag={toolMode === 'select'}
+              minZoom={0.25}
+              maxZoom={3}
               defaultViewport={{ x: 0, y: 0, zoom: 1 }}
             >
               <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#cbd5e1" />
-              <Controls position="bottom-left" showInteractive={false} className="bg-white border-gray-200 shadow-sm rounded-md overflow-hidden" />
+              <Controls
+                position="bottom-left"
+                showInteractive={false}
+                className="bg-white border border-slate-200 shadow-sm rounded-lg overflow-hidden"
+              />
             </ReactFlow>
           </div>
         </div>
       </div>
 
-      {/* Floating Toolbar (Left) */}
-      <div className="absolute left-4 top-4 bg-white border border-gray-200 rounded-lg shadow-sm flex flex-col py-1 z-10 w-8">
-         <button className="p-2 text-blue-500 hover:bg-gray-50 flex justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg></button>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg></button>
-         <div className="w-4 h-px bg-gray-200 mx-auto my-1"></div>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="M8 12h8"/></svg></button>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg></button>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg></button>
-         <div className="w-4 h-px bg-gray-200 mx-auto my-1"></div>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center" onClick={() => reactFlowInstance?.zoomIn()}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center" onClick={() => reactFlowInstance?.zoomOut()}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg></button>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center" onClick={() => reactFlowInstance?.fitView()}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg></button>
-         <div className="text-[8px] font-bold text-gray-400 text-center py-1">{Math.round(zoomLevel * 100)}%</div>
-         <div className="w-4 h-px bg-gray-200 mx-auto my-1"></div>
-         <button className="p-2 text-gray-500 hover:bg-gray-50 flex justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg></button>
-      </div>
-      
-      {circuit && circuit.components.length > 0 && validationErrors && validationErrors.length === 0 && (
-        <div className="absolute top-4 right-6 bg-green-50 border border-green-200 rounded-lg p-2.5 flex items-start space-x-2 shadow-sm z-10 pointer-events-none">
-          <div className="w-5 h-5 bg-green-500 rounded-full flex items-center justify-center mt-0.5">
-             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5"/></svg>
-          </div>
-          <div>
-             <div className="text-xs font-bold text-green-700 leading-tight">Circuit Valid</div>
-             <div className="text-[10px] text-green-600">No errors found</div>
+      {/* Empty-state starter card */}
+      {(!circuit || circuit.components.length === 0) && !pendingComponent && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 p-6">
+          <div className="bg-white/95 backdrop-blur-sm border border-slate-200 rounded-2xl shadow-xl p-6 max-w-md w-full text-center pointer-events-auto">
+            <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center mx-auto mb-3">
+              <Sparkles className="w-5 h-5 text-blue-600" />
+            </div>
+            <h3 className="text-sm font-bold text-slate-900">Start Building Your Circuit</h3>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              Ask the AI bar above, drag components from the left library, or launch a starter circuit below:
+            </p>
+            <div className="flex flex-wrap justify-center gap-1.5 mt-4">
+              {starterTemplates.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => loadValidateAndSimulate(instantiateTemplate(tpl, EMPTY_PARAMS))}
+                  className="px-3 py-1.5 text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-300 rounded-full transition-colors"
+                >
+                  {tpl.name}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {circuit && circuit.components.length > 0 && validationErrors && validationErrors.length > 0 && (
-        <div className="absolute top-4 right-6 bg-red-50 border border-red-200 rounded-lg p-2.5 flex items-start space-x-2 shadow-sm z-10 pointer-events-none max-w-xs">
-          <div className="w-5 h-5 bg-red-500 rounded-full flex items-center justify-center mt-0.5 shrink-0">
-             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      {/* Active placement pill */}
+      {pendingDef && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-blue-600 text-white px-3.5 py-1.5 rounded-full shadow-lg flex items-center gap-2 text-xs font-medium z-20">
+          <span>
+            Click canvas to place <strong>{pendingDef.name.split('(')[0].trim()}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPendingComponent(null)}
+            className="text-blue-100 hover:text-white text-[11px] font-bold underline"
+          >
+            Esc
+          </button>
+        </div>
+      )}
+
+      {/* Floating Left Toolbar */}
+      <div className="absolute left-3.5 top-3.5 bg-white/95 backdrop-blur-sm border border-slate-200 rounded-xl shadow-sm flex flex-col p-1 z-10 gap-0.5">
+        <button
+          type="button"
+          onClick={() => setToolMode('select')}
+          title="Select & Wire mode"
+          className={`p-1.5 rounded-lg flex justify-center transition-colors ${
+            toolMode === 'select' ? 'bg-blue-50 text-blue-600' : 'text-slate-500 hover:bg-slate-50'
+          }`}
+        >
+          <MousePointer className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setToolMode('pan')}
+          title="Pan canvas mode"
+          className={`p-1.5 rounded-lg flex justify-center transition-colors ${
+            toolMode === 'pan' ? 'bg-blue-50 text-blue-600' : 'text-slate-500 hover:bg-slate-50'
+          }`}
+        >
+          <Hand className="w-3.5 h-3.5" />
+        </button>
+        <div className="w-4 h-px bg-slate-200 mx-auto my-0.5" />
+        <button
+          type="button"
+          onClick={handleDeleteSelected}
+          disabled={!selectedComponent}
+          title="Delete selected component"
+          className="p-1.5 rounded-lg flex justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-35 transition-colors"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+        </button>
+        <div className="w-4 h-px bg-slate-200 mx-auto my-0.5" />
+        <button
+          type="button"
+          onClick={() => reactFlowInstance?.zoomIn()}
+          title="Zoom in"
+          className="p-1.5 rounded-lg flex justify-center text-slate-500 hover:bg-slate-50 transition-colors"
+        >
+          <ZoomIn className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => reactFlowInstance?.zoomOut()}
+          title="Zoom out"
+          className="p-1.5 rounded-lg flex justify-center text-slate-500 hover:bg-slate-50 transition-colors"
+        >
+          <ZoomOut className="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => reactFlowInstance?.fitView({ padding: 0.2 })}
+          title="Fit circuit to view"
+          className="p-1.5 rounded-lg flex justify-center text-slate-500 hover:bg-slate-50 transition-colors"
+        >
+          <Crosshair className="w-3.5 h-3.5" />
+        </button>
+        <div className="text-[9px] font-mono font-bold text-slate-400 text-center py-0.5">
+          {Math.round(zoomLevel * 100)}%
+        </div>
+        <div className="w-4 h-px bg-slate-200 mx-auto my-0.5" />
+        <button
+          type="button"
+          onClick={toggleFullscreen}
+          title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen schematic'}
+          className="p-1.5 rounded-lg flex justify-center text-slate-500 hover:bg-slate-50 transition-colors"
+        >
+          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+
+      {/* Validation Status Pill */}
+      {circuit && circuit.components.length > 0 && validationErrors.length === 0 && (
+        <div className="absolute top-3.5 right-4 bg-emerald-50/95 backdrop-blur-sm border border-emerald-200 rounded-xl px-3 py-2 flex items-center space-x-2 shadow-sm z-10 pointer-events-none">
+          <div className="w-5 h-5 bg-emerald-500 rounded-full flex items-center justify-center shrink-0">
+            <Check className="w-3 h-3 text-white stroke-[3]" />
           </div>
           <div>
-             <div className="text-xs font-bold text-red-700 leading-tight">Validation Failed</div>
-             <div className="text-[10px] text-red-600 mt-1 space-y-1">
-               {validationErrors.map((err, i) => (
-                 <div key={i}>• {err.message}</div>
-               ))}
-             </div>
+            <div className="text-[11px] font-bold text-emerald-800 leading-tight">Circuit Valid</div>
+            <div className="text-[10px] text-emerald-600">All connections verified</div>
           </div>
         </div>
       )}
-      
+
+      {circuit && circuit.components.length > 0 && validationErrors.length > 0 && (
+        <div className="absolute top-3.5 right-4 bg-red-50/95 backdrop-blur-sm border border-red-200 rounded-xl px-3 py-2 flex items-start space-x-2 shadow-sm z-10 pointer-events-none max-w-xs">
+          <div className="w-5 h-5 bg-red-500 rounded-full flex items-center justify-center mt-0.5 shrink-0">
+            <X className="w-3 h-3 text-white stroke-[3]" />
+          </div>
+          <div>
+            <div className="text-[11px] font-bold text-red-800 leading-tight">Validation Issues</div>
+            <div className="text-[10px] text-red-600 mt-0.5 space-y-0.5">
+              {validationErrors.map((err, i) => (
+                <div key={i}>• {err.message}</div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Docked Live Telemetry Readout */}
       {simulationResults && simulationResults.vout !== undefined && !simulationResults.error && (
-        <div className="absolute top-[30%] right-[30%] bg-blue-500 text-white text-[10px] font-bold px-2 py-1 rounded shadow-sm z-10 translate-x-12 -translate-y-8 pointer-events-none">
-          Vout = {simulationResults.vout.toFixed(2)}V
+        <div className="absolute bottom-3.5 right-4 bg-slate-900/90 backdrop-blur-sm text-white text-[11px] font-mono px-3 py-1.5 rounded-lg shadow-lg z-10 pointer-events-none flex items-center gap-3">
+          <span>
+            <span className="text-slate-400">Vin </span>
+            <strong>{(simulationResults.vin ?? 0).toFixed(2)}V</strong>
+          </span>
+          <span className="text-slate-600">|</span>
+          <span>
+            <span className="text-blue-300">Vout </span>
+            <strong>{simulationResults.vout.toFixed(2)}V</strong>
+          </span>
+          <span className="text-slate-600">|</span>
+          <span>
+            <span className="text-purple-300">I </span>
+            <strong>{(simulationResults.totalCurrentMa ?? 0).toFixed(2)}mA</strong>
+          </span>
         </div>
       )}
     </div>

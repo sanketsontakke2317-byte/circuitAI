@@ -1,23 +1,54 @@
-import React from 'react';
+import React, { Suspense, useState } from 'react';
+import { Plus, Pencil, CheckCircle2, Play, Trash2, Check, Layers, Box, Cpu, Undo2, Redo2 } from 'lucide-react';
 import Header from './Header';
 import Sidebar from './Sidebar';
 import PropertiesPanel from './PropertiesPanel';
 import SimulationPanel from './SimulationPanel';
 import SchematicEditor from '../schematic/SchematicEditor';
+import Layout2D from '../schematic/Layout2D';
 import { useAppContext } from '../../context/AppContext';
 import { saveCircuitRecord } from '../../database/circuitDatabase';
 import { simulateCircuit } from '../../simulation/adapters/simulator';
 
+const View3D = React.lazy(() => import('../schematic/View3D'));
+
+type WorkspaceView = 'schematic' | '2d' | '3d';
+
 const MainLayout: React.FC = () => {
-  const { circuit, setCircuit, setSimulationResults, setIsSimulating, validateCircuit, setValidationErrors } = useAppContext();
+  const {
+    circuit,
+    setCircuit,
+    renameCircuit,
+    setSimulationResults,
+    simulationResults,
+    isSimulating,
+    setIsSimulating,
+    validateCircuit,
+    validationErrors,
+    setValidationErrors,
+    setSelectedComponent,
+    setPendingComponent,
+    lastSavedAt,
+    markSaved,
+    hasUnsavedChanges,
+    versions,
+    historyIndex,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
+    jumpToVersion,
+  } = useAppContext();
+
+  const [viewMode, setViewMode] = useState<WorkspaceView>('schematic');
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
 
   const handleSimulate = () => {
-    if (!circuit) return;
+    if (!circuit || isSimulating) return;
     setIsSimulating(true);
-    
-    // Check validation first
+
     const errors = validateCircuit();
-    
     setTimeout(() => {
       if (errors.length > 0) {
         setSimulationResults({ error: errors[0].message, status: 'Error' });
@@ -27,97 +58,237 @@ const MainLayout: React.FC = () => {
         void saveCircuitRecord(
           circuit,
           results,
-          results?.calculations || [],
-          results?.explanation || circuit.explanation
-        );
+          results && 'calculations' in results ? results.calculations : [],
+          (results && 'explanation' in results ? results.explanation : undefined) || circuit.explanation
+        ).then((rec) => markSaved(rec.savedAt));
       }
       setIsSimulating(false);
-    }, 100);
+    }, 80);
   };
 
+  const handleNewCircuit = () => {
+    setCircuit({ id: `circuit_${Date.now()}`, name: 'Untitled Circuit', components: [], connections: [] });
+    setSimulationResults(null);
+    setValidationErrors([]);
+    setSelectedComponent(null);
+    setPendingComponent(null);
+  };
+
+  const handleClearCanvas = () => {
+    setCircuit(null);
+    setSimulationResults(null);
+    setValidationErrors([]);
+    setSelectedComponent(null);
+    setPendingComponent(null);
+  };
+
+  const startEditingName = () => {
+    if (!circuit) return;
+    setNameDraft(circuit.name);
+    setIsEditingName(true);
+  };
+
+  const commitNameEdit = () => {
+    if (nameDraft.trim()) {
+      renameCircuit(nameDraft);
+    }
+    setIsEditingName(false);
+  };
+
+  const statusText = !circuit
+    ? 'Empty workspace • Choose a starter or ask AI'
+    : hasUnsavedChanges
+    ? 'Unsaved changes'
+    : lastSavedAt
+    ? `Saved at ${new Date(lastSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    : `${circuit.components.length} parts • ${circuit.connections.length} wires`;
+
+  const hasCircuit = Boolean(circuit && circuit.components.length > 0);
+  const isValidated = hasCircuit && validationErrors.length === 0;
+  const isSimulated = Boolean(simulationResults && !simulationResults.error);
+
   return (
-    <div className="flex flex-col h-screen w-full overflow-hidden bg-[#F8FAFC]">
+    <div className="flex flex-col h-screen w-full overflow-hidden bg-slate-100/70">
       <Header />
       <div className="flex flex-1 overflow-hidden">
         <Sidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <div className="flex-1 relative overflow-hidden bg-white m-4 mb-2 rounded-xl shadow-sm border border-gray-100 flex flex-col">
-            <div className="h-14 border-b border-gray-100 flex items-center justify-between px-4 bg-white shrink-0">
-              <div className="flex items-center space-x-4">
-                <button className="text-gray-500 hover:text-gray-700 font-medium text-sm flex items-center">
-                  <span className="mr-1">←</span> Back
+          <div className="flex-1 relative overflow-hidden bg-white m-3 mb-2 rounded-xl shadow-sm border border-slate-200 flex flex-col">
+            <div className="h-14 border-b border-slate-100 flex items-center justify-between px-4 bg-white shrink-0 gap-3">
+              <div className="flex items-center space-x-2.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleNewCircuit}
+                  className="px-2.5 py-1.5 text-xs font-semibold bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors flex items-center border border-blue-100 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" /> New
                 </button>
-                <button 
-                  onClick={() => {
-                    setCircuit({ id: `circuit_${Date.now()}`, name: "Untitled Circuit", components: [], connections: [] });
-                    setSimulationResults(null);
-                    setValidationErrors([]);
-                  }}
-                  className="px-3 py-1.5 text-xs font-bold bg-blue-50 text-blue-600 rounded-md hover:bg-blue-100 transition-colors flex items-center shadow-sm border border-blue-100">
-                  <span className="mr-1 text-lg leading-none">+</span> New Circuit
-                </button>
-                <div className="h-4 w-px bg-gray-200"></div>
-                <div>
-                  <h2 className="text-sm font-semibold text-gray-800 flex items-center">{circuit ? circuit.name : 'Voltage Divider Demo'} <svg className="w-3 h-3 ml-1 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></h2>
-                  <p className="text-[10px] text-gray-400">Last saved 2 minutes ago</p>
+                {circuit && (
+                  <button
+                    type="button"
+                    onClick={handleClearCanvas}
+                    title="Clear workspace"
+                    className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <div className="h-4 w-px bg-slate-200 shrink-0" />
+                <div className="min-w-0">
+                  {isEditingName && circuit ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onBlur={commitNameEdit}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitNameEdit();
+                        if (e.key === 'Escape') setIsEditingName(false);
+                      }}
+                      className="text-xs font-semibold text-slate-800 bg-slate-50 border border-blue-400 rounded px-2 py-0.5 outline-none w-56"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={startEditingName}
+                      disabled={!circuit}
+                      title={circuit ? 'Click to rename circuit' : undefined}
+                      className="text-xs font-semibold text-slate-800 flex items-center gap-1.5 group disabled:cursor-default truncate max-w-[260px]"
+                    >
+                      <span className="truncate">{circuit ? circuit.name : 'Workspace Ready'}</span>
+                      {circuit && <Pencil className="w-3 h-3 text-slate-300 group-hover:text-blue-500 shrink-0" />}
+                    </button>
+                  )}
+                  <p className="text-[10px] text-slate-400 truncate">{statusText}</p>
                 </div>
               </div>
-              <div className="flex bg-gray-100 p-1 rounded-lg shrink-0">
-                <button 
-                  className="px-4 py-1.5 text-[11px] font-bold rounded-md transition-colors bg-blue-500 text-white shadow-sm">Schematic</button>
+
+              <div className="flex bg-slate-100 p-0.5 rounded-lg shrink-0 border border-slate-200/70">
+                {([
+                  { id: 'schematic', label: 'Schematic', icon: Cpu },
+                  { id: '2d', label: '2D PCB', icon: Layers },
+                  { id: '3d', label: '3D View', icon: Box },
+                ] as const).map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setViewMode(id)}
+                    className={`px-3 py-1 text-[11px] font-semibold rounded-md transition-all flex items-center gap-1.5 ${
+                      viewMode === id
+                        ? 'bg-white text-blue-600 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{label}</span>
+                  </button>
+                ))}
               </div>
-              <div className="flex items-center space-x-2">
-                <button className="w-8 h-8 flex items-center justify-center text-gray-400 border border-gray-200 rounded hover:bg-gray-50">
-                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 7v6h6M21 17v-6h-6M21 3l-7 7M3 21l7-7"/></svg>
-                </button>
-                <button className="w-8 h-8 flex items-center justify-center text-gray-400 border border-gray-200 rounded hover:bg-gray-50">
-                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 7v6h-6M3 17v-6h6M3 3l7 7M21 21l-7-7"/></svg>
-                </button>
-                <div className="w-px h-4 bg-gray-200 mx-1"></div>
-                <button 
+
+              <div className="flex items-center space-x-2 shrink-0">
+                {versions.length > 0 && (
+                  <div className="hidden md:flex items-center gap-1 mr-1 bg-slate-50 border border-slate-200 rounded-lg px-1.5 py-0.5">
+                    <button
+                      type="button"
+                      onClick={undo}
+                      disabled={!canUndo}
+                      title="Undo circuit version"
+                      className="p-1 text-slate-600 hover:text-blue-600 hover:bg-white rounded disabled:opacity-35 transition-colors"
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={redo}
+                      disabled={!canRedo}
+                      title="Redo circuit version"
+                      className="p-1 text-slate-600 hover:text-blue-600 hover:bg-white rounded disabled:opacity-35 transition-colors"
+                    >
+                      <Redo2 className="w-3.5 h-3.5" />
+                    </button>
+                    <select
+                      aria-label="Circuit version history"
+                      value={historyIndex}
+                      onChange={(e) => jumpToVersion(Number(e.target.value))}
+                      className="text-[10px] font-medium text-slate-600 bg-transparent outline-none max-w-[130px] truncate cursor-pointer pr-1"
+                    >
+                      {versions.map((v, idx) => (
+                        <option key={v.id} value={idx}>
+                          v{idx + 1}: {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <button
+                  type="button"
                   onClick={() => validateCircuit()}
-                  className="px-3 py-1.5 text-[11px] font-bold border border-gray-200 rounded-md text-gray-700 flex items-center hover:bg-gray-50 shadow-sm">
-                   <svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg> Validate
+                  disabled={!hasCircuit}
+                  className="px-3 py-1.5 text-[11px] font-semibold border border-slate-200 rounded-lg text-slate-700 flex items-center hover:bg-slate-50 transition-colors disabled:opacity-40"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 mr-1 text-slate-500" />
+                  Validate
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={handleSimulate}
-                  className="px-4 py-1.5 text-[11px] font-bold bg-blue-500 text-white rounded-md flex items-center shadow-sm hover:bg-blue-600 transition-colors">
-                  <span className="mr-1.5">▶</span> Simulate
+                  disabled={!hasCircuit || isSimulating}
+                  className="px-3.5 py-1.5 text-[11px] font-semibold bg-blue-600 text-white rounded-lg flex items-center shadow-sm hover:bg-blue-700 transition-colors disabled:opacity-40"
+                >
+                  <Play className="w-3 h-3 mr-1.5 fill-current" />
+                  {isSimulating ? 'Simulating...' : 'Simulate'}
                 </button>
               </div>
             </div>
+
             <div className="flex-1 relative min-h-0 min-w-0 overflow-hidden">
-              <SchematicEditor />
+              {viewMode === 'schematic' && <SchematicEditor />}
+              {viewMode === '2d' && <Layout2D />}
+              {viewMode === '3d' && (
+                <Suspense
+                  fallback={
+                    <div className="w-full h-full flex items-center justify-center text-xs text-slate-400 bg-slate-50">
+                      Loading 3D renderer...
+                    </div>
+                  }
+                >
+                  <View3D />
+                </Suspense>
+              )}
             </div>
           </div>
           <SimulationPanel />
         </div>
         <PropertiesPanel />
       </div>
-      
-      {/* Footer bar */}
-      <div className="h-10 bg-white border-t border-gray-100 shrink-0 flex items-center justify-between px-6 text-[10px] font-medium text-gray-500">
+
+      {/* Live Workflow Progress Footer */}
+      <footer className="h-9 bg-white border-t border-slate-200 shrink-0 flex items-center justify-between px-5 text-[10px] font-medium text-slate-500">
         <div className="flex items-center space-x-2">
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Ask AI</div>
-           <span className="text-gray-300">→</span>
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Generate Circuit</div>
-           <span className="text-gray-300">→</span>
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Edit Circuit</div>
-           <span className="text-gray-300">→</span>
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Validate</div>
-           <span className="text-gray-300">→</span>
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Simulate</div>
-           <span className="text-gray-300">→</span>
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Analyze</div>
-           <span className="text-gray-300">→</span>
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Understand</div>
-           <span className="text-gray-300">→</span>
-           <div className="flex items-center text-blue-600 font-bold"><svg className="w-3 h-3 mr-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3"><polyline points="20 6 9 17 4 12"/></svg> Improve</div>
+          {[
+            { label: 'Design / Prompt', active: hasCircuit },
+            { label: 'Validate', active: isValidated },
+            { label: 'Simulate', active: isSimulated },
+            { label: 'Analyze', active: isSimulated },
+          ].map((step, idx, arr) => (
+            <React.Fragment key={step.label}>
+              <div
+                className={`flex items-center font-semibold ${
+                  step.active ? 'text-blue-600' : 'text-slate-400'
+                }`}
+              >
+                <Check className={`w-3 h-3 mr-1 stroke-[2.5] ${step.active ? 'text-blue-600' : 'text-slate-300'}`} />
+                {step.label}
+              </div>
+              {idx < arr.length - 1 && <span className="text-slate-300">→</span>}
+            </React.Fragment>
+          ))}
         </div>
-        <div className="flex items-center">
-           <svg className="w-3.5 h-3.5 mr-1.5 text-gray-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20zM12 6v6l4 2"/></svg> Smarter Circuits. Better Learning.
+        <div className="flex items-center text-slate-400">
+          Smarter Circuits • Interactive Engineering Lab
         </div>
-      </div>
+      </footer>
     </div>
   );
 };

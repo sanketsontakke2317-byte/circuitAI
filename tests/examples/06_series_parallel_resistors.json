@@ -1,0 +1,28 @@
+{
+  "id": "06_series_parallel_resistors",
+  "prompt": "Series-parallel resistor network with 1k in series and two 2k resistors in parallel at 12V",
+  "expectedNetlist": {
+    "name": "Series-Parallel Resistor Network",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "12", "unit": "V" },
+      { "id": "R1", "type": "resistor", "value": "1", "unit": "kohm" },
+      { "id": "R2", "type": "resistor", "value": "2", "unit": "kohm" },
+      { "id": "R3", "type": "resistor", "value": "2", "unit": "kohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "R1.pin1"] },
+      { "name": "VOUT", "connections": ["R1.pin2", "R2.pin1", "R3.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "R2.pin2", "R3.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 12.0,
+    "vout": 6.0,
+    "totalCurrentMa": 6.0,
+    "toleranceV": 0.1,
+    "toleranceMa": 0.2
+  }
+}

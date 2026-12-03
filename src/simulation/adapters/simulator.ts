@@ -1,5 +1,6 @@
 import type { CircuitModel } from '../../circuit/model/CircuitModel';
 import type { CircuitCalculationRecord } from '../../database/types';
+import { netlistToSpice } from '../spice/netlistExport';
 import { simulateCircuitMNA } from './mna';
 
 function formatResistance(r: number): string {
@@ -15,21 +16,121 @@ function formatCapacitance(c: number): string {
   return `${(c * 1e12).toFixed(1)} pF`;
 }
 
-function buildWaveforms(circuit: CircuitModel, vin: number, vout: number) {
-  const analysisType = circuit.analysisType || (circuit.components.some((c) => c.type === 'acSource') ? 'ac' : 'dc');
+function pickPrimaryOutput(circuit: CircuitModel, results: any): { vout: number; outNodeIndex?: number } {
+  // 1. Prefer explicit VOUT / OUT net from validated netlist
+  if (results.netVoltages) {
+    for (const key of ['VOUT', 'OUT', 'V_OUT', 'Vout']) {
+      if (results.netVoltages[key] !== undefined) {
+        if (results.acAnalysis?.netMagnitudes?.[key] !== undefined) {
+          return { vout: results.acAnalysis.netMagnitudes[key] };
+        }
+        return { vout: results.netVoltages[key] };
+      }
+    }
+  }
+
+  // 2. Check AC analysis node magnitude if linear AC circuit
+  const opamp = circuit.components.find((c) => c.type === 'opamp' || c.type === 'comparator');
+  const reg = circuit.components.find((c) => ['regulator7805', 'regulator7812', 'lm317'].includes(c.type));
+  const timer = circuit.components.find((c) => c.type === 'timer555');
+  const gate = circuit.components.find((c) =>
+    ['andGate', 'orGate', 'notGate', 'nandGate', 'norGate', 'xorGate'].includes(c.type)
+  );
+  const zener = circuit.components.find((c) => c.type === 'zener');
+  const bridge = circuit.components.find((c) => c.type === 'bridgeRectifier');
+  const caps = circuit.components.filter((c) => c.type.includes('capacitor'));
+  const led = circuit.components.find((c) => c.type === 'led');
+  const npnOrMosfet = circuit.components.find((c) => ['npn', 'pnp', 'nmos', 'pmos'].includes(c.type));
+  const resistors = circuit.components.filter((c) => c.type.includes('resistor'));
+
+  if (opamp && results.components[opamp.id]) {
+    return { vout: results.components[opamp.id].signedVoltage ?? results.components[opamp.id].voltageDrop };
+  }
+  if (reg && results.components[reg.id]) {
+    return { vout: results.components[reg.id].voltageDrop };
+  }
+  if (timer && results.components[timer.id]) {
+    return { vout: results.components[timer.id].voltageDrop };
+  }
+  if (gate && results.components[gate.id]) {
+    return { vout: results.components[gate.id].voltageDrop };
+  }
+  if (zener && results.components[zener.id]) {
+    return { vout: results.components[zener.id].voltageDrop };
+  }
+  if (bridge && results.components[bridge.id]) {
+    return { vout: results.components[bridge.id].voltageDrop };
+  }
+  if (npnOrMosfet && results.components[npnOrMosfet.id]) {
+    return { vout: results.components[npnOrMosfet.id].voltageDrop };
+  }
+  if (led && results.components[led.id]) {
+    return { vout: results.components[led.id].voltageDrop };
+  }
+  if (circuit.analysisType === 'ac' && caps.length > 0 && results.acAnalysis) {
+    const cap = caps[caps.length - 1];
+    const mag = results.acAnalysis.nodeMagnitudes?.[`${cap.id}_top`] ?? results.acAnalysis.nodeMagnitudes?.[`${cap.id}_left`];
+    if (mag !== undefined) return { vout: mag };
+  }
+  if (resistors.length > 0 && results.components[resistors[resistors.length - 1].id]) {
+    return { vout: results.components[resistors[resistors.length - 1].id].voltageDrop };
+  }
+  if (caps.length > 0 && results.components[caps[0].id]) {
+    return { vout: results.components[caps[0].id].voltageDrop };
+  }
+  return { vout: 0 };
+}
+
+function buildWaveforms(circuit: CircuitModel, results: any, vin: number, vout: number) {
+  // 1. Use exact solved transient waveforms when available
+  if (results.transientTrace) {
+    const { labels, sourceSeries, nodeSeries, xLabel } = results.transientTrace;
+    let outIdx = 1;
+    // Match output node index cleanly
+    const nodeKeys = Object.keys(results.nodeIndexLookup || {});
+    const targetKey =
+      nodeKeys.find((k) => k.endsWith('_out')) ||
+      nodeKeys.find((k) => k.endsWith('_collector')) ||
+      nodeKeys.find((k) => k.endsWith('_top') && !k.startsWith('v1') && !k.startsWith('V1')) ||
+      nodeKeys.find((k) => !k.startsWith('v1') && !k.startsWith('V1')) ||
+      nodeKeys[0];
+    if (targetKey && results.nodeIndexLookup[targetKey] !== undefined) {
+      outIdx = results.nodeIndexLookup[targetKey];
+    }
+    const voutData = nodeSeries[outIdx] || sourceSeries.map(() => Number(vout.toFixed(2)));
+    return {
+      labels,
+      vinData: sourceSeries,
+      voutData,
+      xLabel,
+    };
+  }
+
+  // 2. Use exact solved AC phasors when available
+  if (results.acAnalysis) {
+    const { frequencyHz, netMagnitudes, netPhasesDeg } = results.acAnalysis;
+    const periodMs = (1 / Math.max(0.1, frequencyHz)) * 1000;
+    const outMag = netMagnitudes?.VOUT ?? Math.abs(vout);
+    const outPhaseRad = ((netPhasesDeg?.VOUT ?? 0) * Math.PI) / 180;
+    const points = 40;
+    const labels: string[] = [];
+    const vinData: number[] = [];
+    const voutData: number[] = [];
+
+    for (let i = 0; i <= points; i++) {
+      const frac = i / points;
+      const tMs = frac * periodMs * 2;
+      const angle = frac * 2 * Math.PI * 2;
+      labels.push(`${tMs.toFixed(periodMs < 2 ? 2 : 1)}ms`);
+      vinData.push(Number((vin * Math.sin(angle)).toFixed(3)));
+      voutData.push(Number((outMag * Math.sin(angle + outPhaseRad)).toFixed(3)));
+    }
+    return { labels, vinData, voutData, xLabel: 'Time (ms)' };
+  }
+
+  // 3. Steady-state DC or 555 / Pulse digital waveforms
   const hasTimer555 = circuit.components.some((c) => c.type === 'timer555');
   const hasPulse = circuit.components.some((c) => c.type === 'pulseSource');
-  const hasCap = circuit.components.some((c) => c.type.includes('capacitor'));
-  const hasInd = circuit.components.some((c) => c.type === 'inductor');
-  const hasBridge = circuit.components.some((c) => c.type === 'bridgeRectifier');
-  const hasRectDiode = circuit.components.some((c) => c.type === 'rectifierDiode' || c.type === 'diode');
-  const hasAc = circuit.components.some((c) => c.type === 'acSource');
-
-  const points = 24;
-  const labels: string[] = [];
-  const vinData: number[] = [];
-  const voutData: number[] = [];
-
   if (hasTimer555 || hasPulse) {
     const resistors = circuit.components.filter((c) => c.type.includes('resistor'));
     const caps = circuit.components.filter((c) => c.type.includes('capacitor'));
@@ -42,9 +143,11 @@ function buildWaveforms(circuit: CircuitModel, vin: number, vout: number) {
     const periodMs = Math.max(0.01, (1 / Math.max(0.1, freq)) * 1000);
     const duty = hasTimer555 ? (r1 + r2) / (r1 + 2 * r2) : 0.5;
     const vHigh = Math.max(vout, vin || 5);
-
-    for (let i = 0; i <= points; i++) {
-      const tMs = (i / points) * (periodMs * 2);
+    const labels: string[] = [];
+    const vinData: number[] = [];
+    const voutData: number[] = [];
+    for (let i = 0; i <= 32; i++) {
+      const tMs = (i / 32) * (periodMs * 2);
       labels.push(`${tMs.toFixed(periodMs < 1 ? 2 : 0)}ms`);
       vinData.push(Number(vin.toFixed(2)));
       const phase = (tMs % periodMs) / periodMs;
@@ -53,66 +156,13 @@ function buildWaveforms(circuit: CircuitModel, vin: number, vout: number) {
     return { labels, vinData, voutData, xLabel: 'Time (ms)' };
   }
 
-  if (analysisType === 'ac' || hasAc) {
-    const acComp = circuit.components.find((c) => c.type === 'acSource');
-    const freq = Number(acComp?.properties.frequency) || 50;
-    const periodMs = (1 / freq) * 1000;
-    const ampIn = vin || Number(acComp?.properties.voltage) || 12;
-    const ampOut = Math.abs(vout) > 0.05 ? vout : ampIn * 0.85;
-
-    for (let i = 0; i <= points; i++) {
-      const frac = i / points;
-      const angle = frac * 2 * Math.PI * 2; // 2 cycles
-      const tMs = frac * periodMs * 2;
-      labels.push(`${tMs.toFixed(1)}ms`);
-      const s = Math.sin(angle);
-      const vinSample = ampIn * s;
-      vinData.push(Number(vinSample.toFixed(2)));
-
-      if (hasBridge) {
-        const rect = Math.max(0, Math.abs(ampOut) * Math.abs(s));
-        voutData.push(Number((hasCap ? Math.max(ampOut * 0.88, rect) : rect).toFixed(2)));
-      } else if (hasRectDiode) {
-        const rect = s > 0 ? ampOut * s : 0;
-        voutData.push(Number((hasCap ? Math.max(ampOut * 0.82, rect) : rect).toFixed(2)));
-      } else {
-        voutData.push(Number((ampOut * s).toFixed(2)));
-      }
-    }
-    return { labels, vinData, voutData, xLabel: 'Time (ms)' };
-  }
-
-  if (analysisType === 'transient' && (hasCap || hasInd)) {
-    const rVal = circuit.components.find((c) => c.type.includes('resistor'))?.properties.resistance || 1000;
-    const cVal = circuit.components.find((c) => c.type.includes('capacitor'))?.properties.capacitance || 1e-4;
-    const lVal = circuit.components.find((c) => c.type === 'inductor')?.properties.inductance || 0.01;
-    const tau = hasCap ? rVal * cVal : lVal / Math.max(1, rVal);
-    const totalT = Math.max(0.001, 5 * tau);
-    const targetV = Math.abs(vout) > 0.01 ? vout : vin;
-
-    for (let i = 0; i <= points; i++) {
-      const t = (i / points) * totalT;
-      labels.push(totalT < 0.1 ? `${(t * 1000).toFixed(1)}ms` : `${t.toFixed(2)}s`);
-      vinData.push(Number(vin.toFixed(2)));
-      if (hasCap && hasInd) {
-        // Underdamped RLC step response
-        const omega = 1 / Math.sqrt(lVal * cVal);
-        const alpha = rVal / (2 * lVal);
-        const resp = targetV * (1 - Math.exp(-alpha * t) * Math.cos(omega * t));
-        voutData.push(Number(resp.toFixed(2)));
-      } else {
-        const resp = targetV * (1 - Math.exp(-t / Math.max(1e-6, tau)));
-        voutData.push(Number(resp.toFixed(2)));
-      }
-    }
-    return { labels, vinData, voutData, xLabel: totalT < 0.1 ? 'Time (ms)' : 'Time (s)' };
-  }
-
-  // Steady-state DC
+  const labels: string[] = [];
+  const vinData: number[] = [];
+  const voutData: number[] = [];
   for (let i = 0; i <= 10; i++) {
     labels.push(`${(i * 0.1).toFixed(1)}s`);
-    vinData.push(Number(vin.toFixed(2)));
-    voutData.push(Number(vout.toFixed(2)));
+    vinData.push(Number(vin.toFixed(3)));
+    voutData.push(Number(vout.toFixed(3)));
   }
   return { labels, vinData, voutData, xLabel: 'Time (s)' };
 }
@@ -143,7 +193,7 @@ function buildCalculationsAndExplanation(
     });
   }
 
-  if (resistors.length === 2 && leds.length === 0 && opamps.length === 0 && timers.length === 0) {
+  if (resistors.length === 2 && leds.length === 0 && opamps.length === 0 && timers.length === 0 && caps.length === 0) {
     const r1 = Number(resistors[0].properties.resistance) || 1000;
     const r2 = Number(resistors[1].properties.resistance) || 1000;
     const vDiv = (vin * r2) / (r1 + r2);
@@ -188,26 +238,12 @@ function buildCalculationsAndExplanation(
     });
   }
 
-  if (timers.length > 0 && resistors.length >= 2 && caps.length > 0) {
-    const r1 = Number(resistors[0].properties.resistance) || 10000;
-    const r2 = Number(resistors[1].properties.resistance) || 47000;
-    const cVal = Number(caps[0].properties.capacitance) || 1e-5;
-    const freq = 1.44 / ((r1 + 2 * r2) * cVal);
-    const duty = ((r1 + r2) / (r1 + 2 * r2)) * 100;
-    calculations.push({
-      formula: 'f = 1.44 / ((R1 + 2·R2) × C)',
-      substituted: `1.44 / ((${formatResistance(r1)} + 2×${formatResistance(r2)}) × ${formatCapacitance(cVal)})`,
-      result: `${freq.toFixed(2)} Hz (${duty.toFixed(1)}% duty)`,
-    });
-  }
-
   calculations.push({
     formula: 'P_total = Vin × I_total',
     substituted: `${vin.toFixed(2)} V × ${totalCurrentMa.toFixed(3)} mA`,
     result: `${totalPowerMw.toFixed(3)} mW`,
   });
 
-  // Deduplicate identical formula entries
   const seen = new Set<string>();
   const uniqueCalcs = calculations.filter((c) => {
     if (seen.has(c.formula)) return false;
@@ -219,7 +255,6 @@ function buildCalculationsAndExplanation(
     circuit.explanation ||
     `This ${circuit.name} circuit contains ${circuit.components.length} components and ${circuit.connections.length} wire connections. With an input of ${vin.toFixed(2)} V, the MNA solver computes an output of ${vout.toFixed(2)} V, drawing ${totalCurrentMa.toFixed(2)} mA (${totalPowerMw.toFixed(2)} mW total power).`;
 
-  // Also add node-voltage summary into explanation if available
   const nodeCount = Object.keys(results.nodes || {}).length;
   if (nodeCount > 0 && !circuit.explanation) {
     return {
@@ -243,64 +278,24 @@ export const simulateCircuit = (circuit: CircuitModel) => {
     };
   }
 
-  // Choose primary output voltage smartly across common component types
-  const opamp = circuit.components.find((c) => c.type === 'opamp' || c.type === 'comparator');
-  const reg = circuit.components.find((c) =>
-    ['regulator7805', 'regulator7812', 'lm317'].includes(c.type)
-  );
-  const timer = circuit.components.find((c) => c.type === 'timer555');
-  const gate = circuit.components.find((c) =>
-    ['andGate', 'orGate', 'notGate', 'nandGate', 'norGate', 'xorGate'].includes(c.type)
-  );
-  const bridge = circuit.components.find((c) => c.type === 'bridgeRectifier');
-  const resistors = circuit.components.filter((c) => c.type.includes('resistor'));
-  const led = circuit.components.find((c) => c.type === 'led');
-  const zener = circuit.components.find((c) => c.type === 'zener');
-
-  let vout = 0;
-  if (opamp && results.components[opamp.id]) {
-    vout = results.components[opamp.id].signedVoltage ?? results.components[opamp.id].voltageDrop;
-  } else if (reg && results.components[reg.id]) {
-    vout = results.components[reg.id].voltageDrop;
-  } else if (timer && results.components[timer.id]) {
-    vout = results.components[timer.id].voltageDrop;
-  } else if (gate && results.components[gate.id]) {
-    vout = results.components[gate.id].voltageDrop;
-  } else if (zener && results.components[zener.id]) {
-    vout = results.components[zener.id].voltageDrop;
-  } else if (bridge && results.components[bridge.id]) {
-    vout = results.components[bridge.id].voltageDrop;
-  } else if (resistors.length > 0 && results.components[resistors[resistors.length - 1].id]) {
-    vout = results.components[resistors[resistors.length - 1].id].voltageDrop;
-  } else if (led && results.components[led.id]) {
-    vout = results.components[led.id].voltageDrop;
-  } else if (circuit.components.length > 1) {
-    const nonSource = circuit.components.find(
-      (c) => !['dcSource', 'battery', 'acSource', 'pulseSource', 'ground'].includes(c.type)
-    );
-    if (nonSource && results.components[nonSource.id]) {
-      vout = results.components[nonSource.id].voltageDrop || 0;
-    }
-  }
-
   const sources = circuit.components.filter((c) =>
     ['dcSource', 'battery', 'acSource', 'pulseSource', 'currentSource'].includes(c.type)
   );
   const vin =
-    sources.length > 0
-      ? Math.max(...sources.map((s) => Number(s.properties.voltage ?? 0)))
-      : 0;
+    sources.length > 0 ? Math.max(...sources.map((s) => Number(s.properties.voltage ?? 0))) : 0;
+
+  const { vout } = pickPrimaryOutput(circuit, results);
 
   let totalCurrent = 0;
   let totalPower = 0;
   sources.forEach((src) => {
-    if (results.components[src.id]) {
+    if (results.components?.[src.id]) {
       totalCurrent += results.components[src.id].current;
       totalPower += results.components[src.id].power;
     }
   });
 
-  const waveforms = buildWaveforms(circuit, vin, vout);
+  const waveforms = buildWaveforms(circuit, results, vin, vout);
   const { calculations, explanation } = buildCalculationsAndExplanation(
     circuit,
     results,
@@ -309,6 +304,8 @@ export const simulateCircuit = (circuit: CircuitModel) => {
     totalCurrent * 1000,
     totalPower * 1000
   );
+
+  const spiceNetlist = circuit.spiceNetlist || (circuit.netlist ? netlistToSpice(circuit.netlist) : undefined);
 
   return {
     ...results,
@@ -319,6 +316,7 @@ export const simulateCircuit = (circuit: CircuitModel) => {
     waveforms,
     calculations,
     explanation,
+    spiceNetlist,
     status: 'Success',
   };
 };

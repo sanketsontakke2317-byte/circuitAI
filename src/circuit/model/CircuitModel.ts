@@ -1,3 +1,5 @@
+import type { CircuitNetlist } from '../schema/circuitSchema';
+
 export interface CircuitComponent {
   id: string;
   type: string;
@@ -25,6 +27,8 @@ export interface CircuitModel {
   explanation?: string;
   sourceReference?: string;
   templateId?: string;
+  netlist?: CircuitNetlist;
+  spiceNetlist?: string;
   createdAt?: string;
   updatedAt?: string;
 }

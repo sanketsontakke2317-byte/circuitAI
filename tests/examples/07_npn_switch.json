@@ -1,0 +1,29 @@
+{
+  "id": "07_npn_switch",
+  "prompt": "NPN transistor switch driving a 470 ohm load from 5V",
+  "expectedNetlist": {
+    "name": "NPN Transistor Switch",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "5", "unit": "V" },
+      { "id": "RB", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "RC", "type": "resistor", "value": "470", "unit": "ohm" },
+      { "id": "Q1", "type": "npn", "value": "150", "unit": "beta" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VCC", "connections": ["V1.positive", "RB.pin1", "RC.pin1"] },
+      { "name": "VB", "connections": ["RB.pin2", "Q1.base"] },
+      { "name": "VOUT", "connections": ["RC.pin2", "Q1.collector"] },
+      { "name": "GND", "connections": ["V1.negative", "Q1.emitter", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 5.0,
+    "vout": 0.05,
+    "totalCurrentMa": 10.95,
+    "toleranceV": 0.2,
+    "toleranceMa": 1.5
+  }
+}

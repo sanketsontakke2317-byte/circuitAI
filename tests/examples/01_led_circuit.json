@@ -1,0 +1,27 @@
+{
+  "id": "01_led_circuit",
+  "prompt": "Design an LED circuit with a 9V battery",
+  "expectedNetlist": {
+    "name": "9V Battery LED Circuit",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "battery", "value": "9", "unit": "V" },
+      { "id": "R1", "type": "resistor", "value": "350", "unit": "ohm" },
+      { "id": "D1", "type": "led", "value": "2.0", "unit": "V" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "N1", "connections": ["V1.positive", "R1.pin1"] },
+      { "name": "VOUT", "connections": ["R1.pin2", "D1.anode"] },
+      { "name": "GND", "connections": ["V1.negative", "D1.cathode", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 9.0,
+    "vout": 2.1,
+    "totalCurrentMa": 19.72,
+    "toleranceV": 0.4,
+    "toleranceMa": 2.5
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "14_rlc_resonance",
+  "prompt": "Series RLC resonant circuit tuned to 1kHz",
+  "expectedNetlist": {
+    "name": "1kHz Series RLC Resonant Circuit",
+    "analysisType": "ac",
+    "frequencyHz": 1000,
+    "components": [
+      { "id": "V1", "type": "ac_source", "value": "5", "unit": "V", "frequencyHz": 1000 },
+      { "id": "L1", "type": "inductor", "value": "10", "unit": "mH" },
+      { "id": "C1", "type": "capacitor", "value": "2.533", "unit": "uF" },
+      { "id": "R1", "type": "resistor", "value": "100", "unit": "ohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "L1.pin1"] },
+      { "name": "N_LC", "connections": ["L1.pin2", "C1.pin1"] },
+      { "name": "VOUT", "connections": ["C1.pin2", "R1.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "R1.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 5.0,
+    "vout": 4.99,
+    "toleranceV": 0.1
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "11_noninverting_opamp",
+  "prompt": "Non-inverting op-amp amplifier with gain of 2 and 2V input",
+  "expectedNetlist": {
+    "name": "Non-Inverting Op-Amp Amplifier",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "2", "unit": "V" },
+      { "id": "R1", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "RF", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "U1", "type": "opamp", "value": "100000", "unit": "gain" },
+      { "id": "RL", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "U1.non_inverting"] },
+      { "name": "V_INV", "connections": ["U1.inverting", "R1.pin1", "RF.pin1"] },
+      { "name": "VOUT", "connections": ["U1.output", "RF.pin2", "RL.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "R1.pin2", "RL.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 2.0,
+    "vout": 4.0,
+    "toleranceV": 0.1
+  }
+}

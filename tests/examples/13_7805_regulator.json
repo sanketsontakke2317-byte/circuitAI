@@ -1,0 +1,26 @@
+{
+  "id": "13_7805_regulator",
+  "prompt": "7805 5V voltage regulator powered from 12V supply",
+  "expectedNetlist": {
+    "name": "7805 5V Linear Voltage Regulator",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "12", "unit": "V" },
+      { "id": "U1", "type": "regulator7805", "value": "5", "unit": "V" },
+      { "id": "C1", "type": "electrolytic_capacitor", "value": "10", "unit": "uF" },
+      { "id": "RL", "type": "resistor", "value": "500", "unit": "ohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "U1.in"] },
+      { "name": "VOUT", "connections": ["U1.out", "C1.positive", "RL.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "U1.gnd", "C1.negative", "RL.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 12.0,
+    "vout": 5.0,
+    "toleranceV": 0.15
+  }
+}

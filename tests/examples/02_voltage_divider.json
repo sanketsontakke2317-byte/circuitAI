@@ -1,0 +1,27 @@
+{
+  "id": "02_voltage_divider",
+  "prompt": "Voltage divider 12V to 5V",
+  "expectedNetlist": {
+    "name": "12V to 5V Voltage Divider",
+    "analysisType": "dc",
+    "components": [
+      { "id": "V1", "type": "dc_source", "value": "12", "unit": "V" },
+      { "id": "R1", "type": "resistor", "value": "14", "unit": "kohm" },
+      { "id": "R2", "type": "resistor", "value": "10", "unit": "kohm" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "R1.pin1"] },
+      { "name": "VOUT", "connections": ["R1.pin2", "R2.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "R2.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 12.0,
+    "vout": 5.0,
+    "totalCurrentMa": 0.5,
+    "toleranceV": 0.1,
+    "toleranceMa": 0.05
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "05_rl_circuit",
+  "prompt": "Series RL low-pass circuit at 1kHz",
+  "expectedNetlist": {
+    "name": "1kHz RL Filter Circuit",
+    "analysisType": "ac",
+    "frequencyHz": 1000,
+    "components": [
+      { "id": "V1", "type": "ac_source", "value": "5", "unit": "V", "frequencyHz": 1000 },
+      { "id": "R1", "type": "resistor", "value": "100", "unit": "ohm" },
+      { "id": "L1", "type": "inductor", "value": "15.9", "unit": "mH" },
+      { "id": "GND1", "type": "ground", "value": "0", "unit": "V" }
+    ],
+    "nets": [
+      { "name": "VIN", "connections": ["V1.positive", "R1.pin1"] },
+      { "name": "VOUT", "connections": ["R1.pin2", "L1.pin1"] },
+      { "name": "GND", "connections": ["V1.negative", "L1.pin2", "GND1.gnd"] }
+    ],
+    "ground": "GND"
+  },
+  "expectedSimulation": {
+    "vin": 5.0,
+    "vout": 3.54,
+    "toleranceV": 0.2
+  }
+}
