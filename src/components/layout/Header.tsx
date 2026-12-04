@@ -15,9 +15,11 @@ import {
   ScrollText,
   ChevronDown,
   RotateCcw,
+  LogOut,
 } from 'lucide-react';
 import type { StructuredCircuitError } from '../../circuit/errors/circuitErrors';
 import { useAppContext } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
 import { deleteSavedCircuitRecord, getSavedCircuitRecords, saveCircuitRecord } from '../../database/circuitDatabase';
 import { CIRCUIT_TEMPLATES } from '../../database/circuitTemplates';
 import type { SavedCircuitRecord } from '../../database/types';
@@ -83,6 +85,7 @@ const Header: React.FC = () => {
 
   const saveTimerRef = useRef<number | null>(null);
   const { circuit, simulationResults, loadValidateAndSimulate, markSaved } = useAppContext();
+  const { session, logout } = useAuth();
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -654,6 +657,15 @@ const Header: React.FC = () => {
           >
             <FolderOpen className="w-3.5 h-3.5 mr-1.5" />
             Library
+          </button>
+          <button
+            type="button"
+            onClick={logout}
+            title={session ? `Signed in as ${session.name} (${session.email})` : 'Logout'}
+            className="flex items-center px-2.5 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5 mr-1" />
+            <span className="hidden xl:inline">Logout</span>
           </button>
         </div>
       </header>

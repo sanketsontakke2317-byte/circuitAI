@@ -8,6 +8,11 @@ import { generateValidatedCircuit } from './generateCircuit';
 import { classifyCircuitPrompt } from './clarifyPrompt';
 import { editCircuitByPrompt } from './editCircuit';
 import { appendRequestLog, readRecentLogs } from './logging/logger';
+import {
+  consumeResetVerificationToken,
+  sendPasswordResetOtp,
+  verifyPasswordResetOtp,
+} from './authOtp';
 
 const app = express();
 app.use(cors());
@@ -267,6 +272,45 @@ app.get('/api/logs', (req, res) => {
     ok: true,
     logs: readRecentLogs(limit),
   });
+});
+
+app.post('/api/auth/send-otp', async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email : '';
+  const result = await sendPasswordResetOtp(email);
+  if (result.ok) {
+    res.json({ ok: true, cooldownSeconds: result.cooldownSeconds });
+    return;
+  }
+  res.status(result.status).json({
+    ok: false,
+    error: result.error,
+    retryAfterSeconds: result.retryAfterSeconds,
+  });
+});
+
+app.post('/api/auth/verify-otp', (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email : '';
+  const otp = typeof req.body?.otp === 'string' ? req.body.otp : '';
+  const result = verifyPasswordResetOtp(email, otp);
+  if (result.ok) {
+    res.json({ ok: true, verificationToken: result.verificationToken });
+    return;
+  }
+  res.status(result.status).json({ ok: false, error: result.error });
+});
+
+app.post('/api/auth/consume-reset-token', (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email : '';
+  const token = typeof req.body?.verificationToken === 'string' ? req.body.verificationToken : '';
+  const ok = consumeResetVerificationToken(email, token);
+  if (!ok) {
+    res.status(403).json({
+      ok: false,
+      error: 'Email verification is required or has expired. Please verify your OTP again.',
+    });
+    return;
+  }
+  res.json({ ok: true });
 });
 
 const PORT = Number(process.env.PORT) || 3001;
