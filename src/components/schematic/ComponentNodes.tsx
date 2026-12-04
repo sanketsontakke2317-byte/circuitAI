@@ -368,24 +368,37 @@ const OpAmpNode = ({ data }: any) => (
 const Timer555Node = ({ data }: any) => (
   <div className={`flex flex-col items-center p-1 ${nodeShellClass(data)}`}>
     <div className="text-[10px] font-bold text-slate-800 mb-0.5 whitespace-nowrap">{data.label}</div>
-    <div className="relative w-20 h-20 bg-white border-2 border-slate-800 rounded flex flex-col justify-between p-1.5 text-[8px] font-mono">
-      <PinHandles id="vcc" position={Position.Top} hasError={data.hasError} />
-      <PinHandles id="gnd" position={Position.Bottom} hasError={data.hasError} />
-      <PinHandles id="trig" position={Position.Left} style={{ top: '30%' }} hasError={data.hasError} />
-      <PinHandles id="thresh" position={Position.Left} style={{ top: '60%' }} hasError={data.hasError} />
-      <PinHandles id="disch" position={Position.Left} style={{ top: '85%' }} hasError={data.hasError} />
-      <PinHandles id="out" position={Position.Right} hasError={data.hasError} />
-      <div className="text-center font-bold text-slate-700">VCC</div>
-      <div className="flex justify-between items-center font-bold text-slate-900">
-        <div className="flex flex-col text-[7px] leading-tight">
-          <span>TRG</span>
-          <span>THR</span>
-          <span>DIS</span>
-        </div>
-        <span className="text-[10px] font-bold text-blue-600">555</span>
-        <span>OUT</span>
+    <div className="relative w-[136px] h-[128px] bg-white border-2 border-slate-800 rounded-md px-2 py-1.5 text-[8px] font-mono select-none">
+      {/* Top pins: 8 VCC (28%), 4 RST (72%) */}
+      <PinHandles id="vcc" position={Position.Top} style={{ left: '28%' }} hasError={data.hasError} />
+      <PinHandles id="reset" position={Position.Top} style={{ left: '72%' }} hasError={data.hasError} />
+      {/* Bottom pins: 1 GND (30%), 5 CTRL (72%) */}
+      <PinHandles id="gnd" position={Position.Bottom} style={{ left: '30%' }} hasError={data.hasError} />
+      <PinHandles id="ctrl" position={Position.Bottom} style={{ left: '72%' }} hasError={data.hasError} />
+      {/* Left pins: 2 TRG (25%), 6 THR (52%), 7 DIS (78%) */}
+      <PinHandles id="trig" position={Position.Left} style={{ top: '25%' }} hasError={data.hasError} />
+      <PinHandles id="thresh" position={Position.Left} style={{ top: '52%' }} hasError={data.hasError} />
+      <PinHandles id="disch" position={Position.Left} style={{ top: '78%' }} hasError={data.hasError} />
+      {/* Right pin: 3 OUT (50%) */}
+      <PinHandles id="out" position={Position.Right} style={{ top: '50%' }} hasError={data.hasError} />
+
+      <div className="flex justify-between px-2 font-bold text-slate-700 text-[8px]">
+        <span>8 VCC</span>
+        <span>4 RST</span>
       </div>
-      <div className="text-center font-bold text-slate-700">GND</div>
+
+      <div className="relative h-[80px] flex items-center justify-center">
+        <div className="absolute left-0 top-[14%] font-bold text-slate-800">2 TRG</div>
+        <div className="absolute left-0 top-[44%] font-bold text-slate-800">6 THR</div>
+        <div className="absolute left-0 top-[74%] font-bold text-slate-800">7 DIS</div>
+        <span className="text-[11px] font-extrabold text-blue-600 tracking-tight">NE555</span>
+        <div className="absolute right-0 top-[44%] font-bold text-slate-800">3 OUT</div>
+      </div>
+
+      <div className="flex justify-between px-2 font-bold text-slate-700 text-[8px]">
+        <span>1 GND</span>
+        <span>5 CTRL</span>
+      </div>
     </div>
   </div>
 );
@@ -393,13 +406,17 @@ const Timer555Node = ({ data }: any) => (
 const RegulatorNode = ({ data, chipLabel }: { data: any; chipLabel: string }) => (
   <div className={`flex flex-col items-center p-1 ${nodeShellClass(data)}`}>
     <div className="text-[10px] font-bold text-slate-800 mb-0.5 whitespace-nowrap">{data.label}</div>
-    <div className="relative w-20 h-12 bg-white border-2 border-slate-800 rounded flex items-center justify-between px-1.5 text-[8px] font-mono">
+    <div className="relative w-[108px] h-[72px] bg-white border-2 border-slate-800 rounded flex flex-col justify-between p-1.5 text-[8px] font-mono">
       <PinHandles id="in" position={Position.Left} hasError={data.hasError} />
       <PinHandles id="out" position={Position.Right} hasError={data.hasError} />
       <PinHandles id="gnd" position={Position.Bottom} hasError={data.hasError} />
-      <span>IN</span>
-      <span className="font-bold text-blue-600">{chipLabel}</span>
-      <span>OUT</span>
+      <div className="h-2" />
+      <div className="flex items-center justify-between">
+        <span className="font-bold">1 IN</span>
+        <span className="font-bold text-blue-600 text-[10px]">{chipLabel}</span>
+        <span className="font-bold">3 OUT</span>
+      </div>
+      <div className="text-center font-bold text-slate-700">2 GND</div>
     </div>
   </div>
 );
@@ -407,7 +424,7 @@ const RegulatorNode = ({ data, chipLabel }: { data: any; chipLabel: string }) =>
 const LogicGateNode = ({ data, gate }: { data: any; gate: string }) => (
   <div className={`flex flex-col items-center p-1 ${nodeShellClass(data)}`}>
     <div className="text-[10px] font-bold text-slate-800 mb-0.5 whitespace-nowrap">{data.label}</div>
-    <div className="relative w-16 h-12 bg-white border-2 border-slate-800 rounded-r-full flex items-center justify-center text-[10px] font-bold text-slate-800">
+    <div className="relative w-[96px] h-[72px] bg-white border-2 border-slate-800 rounded-r-full flex items-center justify-center text-[10px] font-bold text-slate-800">
       {gate === 'NOT' ? (
         <PinHandles id="a" position={Position.Left} hasError={data.hasError} />
       ) : (
@@ -417,7 +434,12 @@ const LogicGateNode = ({ data, gate }: { data: any; gate: string }) => (
         </>
       )}
       <PinHandles id="y" position={Position.Right} hasError={data.hasError} />
+      <PinHandles id="vcc" position={Position.Top} hasError={data.hasError} />
+      <PinHandles id="gnd" position={Position.Bottom} hasError={data.hasError} />
+      <span className="text-[8px] font-mono absolute left-1.5 top-[22%] text-slate-500">{gate === 'NOT' ? '' : 'A'}</span>
+      {gate !== 'NOT' && <span className="text-[8px] font-mono absolute left-1.5 top-[62%] text-slate-500">B</span>}
       <span>{gate}</span>
+      <span className="text-[8px] font-mono absolute right-2 text-slate-500">Y</span>
     </div>
   </div>
 );

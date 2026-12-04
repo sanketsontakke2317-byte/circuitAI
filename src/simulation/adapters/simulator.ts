@@ -1,6 +1,7 @@
 import type { CircuitModel } from '../../circuit/model/CircuitModel';
 import type { CircuitCalculationRecord } from '../../database/types';
 import { netlistToSpice } from '../spice/netlistExport';
+import { simulateNetlistWithNgspice } from '../spice/ngspiceRunner';
 import { simulateCircuitMNA } from './mna';
 
 function formatResistance(r: number): string {
@@ -81,7 +82,7 @@ function pickPrimaryOutput(circuit: CircuitModel, results: any): { vout: number;
   return { vout: 0 };
 }
 
-function buildWaveforms(circuit: CircuitModel, results: any, vin: number, vout: number) {
+function buildWaveforms(_circuit: CircuitModel, results: any, vin: number, vout: number) {
   // 1. Use exact solved transient waveforms when available
   if (results.transientTrace) {
     const { labels, sourceSeries, nodeSeries, xLabel } = results.transientTrace;
@@ -128,33 +129,7 @@ function buildWaveforms(circuit: CircuitModel, results: any, vin: number, vout: 
     return { labels, vinData, voutData, xLabel: 'Time (ms)' };
   }
 
-  // 3. Steady-state DC or 555 / Pulse digital waveforms
-  const hasTimer555 = circuit.components.some((c) => c.type === 'timer555');
-  const hasPulse = circuit.components.some((c) => c.type === 'pulseSource');
-  if (hasTimer555 || hasPulse) {
-    const resistors = circuit.components.filter((c) => c.type.includes('resistor'));
-    const caps = circuit.components.filter((c) => c.type.includes('capacitor'));
-    const r1 = resistors[0]?.properties.resistance || 10000;
-    const r2 = resistors[1]?.properties.resistance || r1;
-    const cVal = caps[0]?.properties.capacitance || 1e-5;
-    const freq = hasTimer555
-      ? 1.44 / ((r1 + 2 * r2) * cVal)
-      : Number(circuit.components.find((c) => c.type === 'pulseSource')?.properties.frequency) || 1000;
-    const periodMs = Math.max(0.01, (1 / Math.max(0.1, freq)) * 1000);
-    const duty = hasTimer555 ? (r1 + r2) / (r1 + 2 * r2) : 0.5;
-    const vHigh = Math.max(vout, vin || 5);
-    const labels: string[] = [];
-    const vinData: number[] = [];
-    const voutData: number[] = [];
-    for (let i = 0; i <= 32; i++) {
-      const tMs = (i / 32) * (periodMs * 2);
-      labels.push(`${tMs.toFixed(periodMs < 1 ? 2 : 0)}ms`);
-      vinData.push(Number(vin.toFixed(2)));
-      const phase = (tMs % periodMs) / periodMs;
-      voutData.push(phase < duty ? Number(vHigh.toFixed(2)) : 0);
-    }
-    return { labels, vinData, voutData, xLabel: 'Time (ms)' };
-  }
+  // 3. Steady-state DC waveforms (no fabricated pulse/555 placeholders)
 
   const labels: string[] = [];
   const vinData: number[] = [];
@@ -320,3 +295,61 @@ export const simulateCircuit = (circuit: CircuitModel) => {
     status: 'Success',
   };
 };
+
+/**
+ * Full async simulator using real ngspice WASM (eecircuit-engine) when a validated netlist
+ * is present, falling back to MNA component metrics for operating-point breakdown.
+ */
+export async function simulateCircuitAsync(circuit: CircuitModel) {
+  if (!circuit || circuit.components.length === 0) return null;
+
+  const baseResult = simulateCircuit(circuit);
+  if (!circuit.netlist) {
+    return baseResult;
+  }
+
+  try {
+    const ng = await simulateNetlistWithNgspice(circuit.netlist);
+    if (!ng.ok) {
+      return {
+        error: ng.errors.join(' | ') || 'ngspice WASM simulation failed.',
+        status: 'Error',
+      };
+    }
+
+    if (!baseResult || !('vout' in baseResult)) {
+      return {
+        vout: ng.vout,
+        vin: ng.vin,
+        netVoltages: ng.netVoltages,
+        frequencyHz: ng.frequencyHz,
+        waveforms: ng.waveforms,
+        spiceNetlist: ng.spiceNetlist,
+        totalCurrentMa: 0,
+        totalPowerMw: 0,
+        calculations: [],
+        explanation: circuit.explanation || 'Simulated with ngspice WASM.',
+        status: 'Success',
+      };
+    }
+
+    return {
+      ...baseResult,
+      vin: ng.vin || baseResult.vin,
+      vout: circuit.netlist.analysisType === 'ac' ? baseResult.vout : (ng.waveforms ? ng.vout : ng.vout || baseResult.vout),
+      netVoltages: Object.keys(ng.netVoltages).length > 0 && circuit.netlist.analysisType !== 'ac'
+        ? { ...baseResult.netVoltages, ...ng.netVoltages }
+        : baseResult.netVoltages,
+      frequencyHz: ng.frequencyHz ?? circuit.netlist.frequencyHz,
+      waveforms: ng.waveforms ?? baseResult.waveforms,
+      spiceNetlist: ng.spiceNetlist,
+      status: 'Success',
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      error: `SPICE simulation unavailable (${msg}).`,
+      status: 'Error',
+    };
+  }
+}

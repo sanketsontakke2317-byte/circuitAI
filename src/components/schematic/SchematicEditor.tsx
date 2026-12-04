@@ -32,6 +32,7 @@ import { getComponentDefinition } from '../../database/componentsDb';
 import { getTemplateById } from '../../database/circuitTemplates';
 import { instantiateTemplate } from '../../services/circuitSynthesizer';
 import { SchematicNodeTypes } from './ComponentNodes';
+import { SchematicEdgeTypes } from './OrthogonalWireEdge';
 
 const STARTER_TEMPLATE_IDS = [
   'basic-voltage-divider',
@@ -135,7 +136,12 @@ const SchematicEditorInner = () => {
         sourceHandle: conn.sourcePin,
         target: conn.target,
         targetHandle: conn.targetPin,
-        type: 'step',
+        type: 'orthogonalWire',
+        data: {
+          routedPoints: conn.routedPoints,
+          junctionPoints: conn.junctionPoints,
+          netName: conn.netName,
+        },
         style: { strokeWidth: 2, stroke: '#1e293b' },
       }));
 
@@ -476,6 +482,7 @@ const SchematicEditorInner = () => {
               onNodeDragStop={onNodeDragStop}
               onMove={handleMove}
               nodeTypes={SchematicNodeTypes}
+              edgeTypes={SchematicEdgeTypes}
               panOnScroll={false}
               zoomOnScroll={false}
               preventScrolling={false}

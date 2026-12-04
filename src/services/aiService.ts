@@ -1,5 +1,5 @@
 import { formatCircuitError, type StructuredCircuitError } from '../circuit/errors/circuitErrors';
-import { layoutNetlistToCircuitModel } from '../circuit/layout/autoLayout';
+import { layoutNetlistWithElk } from '../circuit/layout/autoLayout';
 import type { CircuitModel } from '../circuit/model/CircuitModel';
 import type { CircuitNetlist } from '../circuit/schema/circuitSchema';
 import { netlistToSpice } from '../simulation/spice/netlistExport';
@@ -109,7 +109,7 @@ export const processPrompt = async (
     }
 
     const netlist = data.netlist as CircuitNetlist;
-    const circuit = layoutNetlistToCircuitModel(netlist);
+    const circuit = await layoutNetlistWithElk(netlist);
     circuit.netlist = netlist;
     circuit.spiceNetlist = netlistToSpice(netlist);
 
@@ -172,7 +172,7 @@ export const editCircuitPrompt = async (
     }
 
     const netlist = data.netlist as CircuitNetlist;
-    const circuit = layoutNetlistToCircuitModel(netlist);
+    const circuit = await layoutNetlistWithElk(netlist);
     circuit.netlist = netlist;
     circuit.spiceNetlist = netlistToSpice(netlist);
 

@@ -128,6 +128,26 @@ export async function generateValidatedCircuit(
 
     lastRaw = llmRes.rawText;
     let candidateData: unknown = llmRes.data;
+    if (
+      candidateData &&
+      typeof candidateData === 'object' &&
+      (candidateData as Record<string, unknown>).unsupported === true
+    ) {
+      const reason =
+        typeof (candidateData as Record<string, unknown>).reason === 'string' &&
+        String((candidateData as Record<string, unknown>).reason).trim().length > 0
+          ? String((candidateData as Record<string, unknown>).reason).trim()
+          : 'This circuit request is unsupported by the current component library.';
+      return {
+        ok: false,
+        error: reason,
+        structuredError: formatCircuitError(reason, { code: 'UNSUPPORTED_COMPONENT' }),
+        issues: [],
+        attempts: totalAttempts,
+        rawResponse: lastRaw,
+        finalLlmPrompt: currentPrompt,
+      };
+    }
     if (candidateData && typeof candidateData === 'object' && 'calculationRequests' in candidateData) {
       const preCheck = validateCircuitNetlist(candidateData);
       if (preCheck.valid && preCheck.netlist) {
@@ -137,7 +157,7 @@ export async function generateValidatedCircuit(
         );
       }
     }
-    const erc = validateCircuitNetlist(candidateData);
+    const erc = validateCircuitNetlist(candidateData, { prompt: userPrompt });
     if (erc.valid && erc.netlist) {
       setCachedNetlist(
         {

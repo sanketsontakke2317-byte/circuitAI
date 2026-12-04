@@ -171,23 +171,273 @@ function defaultMockPayload(prompt: string): unknown {
     };
   }
 
-  // Default: LED with 9V battery
+  if (/arduino|esp32|stm32|raspberry|fpga|bluetooth|wi-?fi|microcontroller|stepper|servo|lora|transceiver|hdmi|usb/.test(lower)) {
+    return {
+      unsupported: true,
+      reason: 'This request requires a microcontroller, radio, or specialized IC that is not in the supported 25-part analog/basic-logic component library.',
+      components: [],
+      nets: [],
+      ground: 'GND',
+    };
+  }
+
+  if (/\b555\b|astable|\btimer\b/.test(lower)) {
+    return {
+      name: '555 Timer Astable Oscillator',
+      analysisType: 'transient',
+      frequencyHz: 1.39,
+      components: [
+        { id: 'V1', type: 'dc_source', value: 5, unit: 'V' },
+        { id: 'R1', type: 'resistor', value: 10, unit: 'kohm' },
+        { id: 'R2', type: 'resistor', value: 47, unit: 'kohm' },
+        { id: 'C1', type: 'capacitor', value: 10, unit: 'uF' },
+        { id: 'C_CTRL', type: 'capacitor', value: 10, unit: 'nF' },
+        { id: 'U1', type: 'timer555', value: 5, unit: 'V' },
+        { id: 'RL', type: 'resistor', value: 1, unit: 'kohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VCC', connections: ['V1.positive', 'R1.pin1', 'U1.vcc', 'U1.reset'] },
+        { name: 'DISCH', connections: ['R1.pin2', 'R2.pin1', 'U1.disch'] },
+        { name: 'TIMING', connections: ['R2.pin2', 'C1.pin1', 'U1.thresh', 'U1.trig'] },
+        { name: 'CTRL_N', connections: ['U1.ctrl', 'C_CTRL.pin1'] },
+        { name: 'VOUT', connections: ['U1.out', 'RL.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'C1.pin2', 'C_CTRL.pin2', 'U1.gnd', 'RL.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['f = 1.44 / ((R1 + 2*R2) * C1) = 1.44 / ((10k + 94k) * 10uF) = 1.385 Hz'],
+      explanation: '555 astable oscillator (~1.4 Hz) with R1=10k, R2=47k, C1=10uF, pin 4 tied to VCC, pin 5 decoupled via 10nF to GND.',
+    };
+  }
+
+  if (/\b7805\b|regulator/.test(lower)) {
+    return {
+      name: '7805 5V Linear Voltage Regulator',
+      analysisType: 'dc',
+      components: [
+        { id: 'V1', type: 'dc_source', value: 12, unit: 'V' },
+        { id: 'CIN', type: 'capacitor', value: 330, unit: 'nF' },
+        { id: 'U1', type: 'regulator7805', value: 5, unit: 'V' },
+        { id: 'COUT', type: 'capacitor', value: 100, unit: 'nF' },
+        { id: 'RL', type: 'resistor', value: 1, unit: 'kohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VIN', connections: ['V1.positive', 'CIN.pin1', 'U1.in'] },
+        { name: 'VOUT', connections: ['U1.out', 'COUT.pin1', 'RL.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'CIN.pin2', 'U1.gnd', 'COUT.pin2', 'RL.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['Vout = 5.00 V (regulated, Vin >= 7V)'],
+      explanation: '7805 regulator steps 12V down to 5.00V with input (330nF) and output (100nF) decoupling capacitors.',
+    };
+  }
+
+  if (/\bzener\b/.test(lower)) {
+    return {
+      name: '5.1V Zener Shunt Regulator',
+      analysisType: 'dc',
+      components: [
+        { id: 'V1', type: 'dc_source', value: 12, unit: 'V' },
+        { id: 'RS', type: 'resistor', value: 330, unit: 'ohm' },
+        { id: 'DZ1', type: 'zener', value: 5.1, unit: 'V' },
+        { id: 'RL', type: 'resistor', value: 1, unit: 'kohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VIN', connections: ['V1.positive', 'RS.pin1'] },
+        { name: 'VOUT', connections: ['RS.pin2', 'DZ1.cathode', 'RL.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'DZ1.anode', 'RL.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['Iz = (Vin - Vz) / Rs - Vz / RL'],
+      explanation: '5.1V Zener shunt regulator powered from 12V through 330 ohm series resistor.',
+    };
+  }
+
+  if (/\bbridge\b|full[-\s]?wave/.test(lower)) {
+    return {
+      name: 'Full-Wave Bridge Rectifier',
+      analysisType: 'transient',
+      frequencyHz: 50,
+      components: [
+        { id: 'V1', type: 'ac_source', value: 12, unit: 'V', frequencyHz: 50 },
+        { id: 'D1', type: 'diode', value: 0.7, unit: 'V' },
+        { id: 'D2', type: 'diode', value: 0.7, unit: 'V' },
+        { id: 'D3', type: 'diode', value: 0.7, unit: 'V' },
+        { id: 'D4', type: 'diode', value: 0.7, unit: 'V' },
+        { id: 'RL', type: 'resistor', value: 1, unit: 'kohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'AC_HI', connections: ['V1.positive', 'D1.anode', 'D3.cathode'] },
+        { name: 'AC_LO', connections: ['V1.negative', 'D2.anode', 'D4.cathode'] },
+        { name: 'VOUT', connections: ['D1.cathode', 'D2.cathode', 'RL.pin1'] },
+        { name: 'GND', connections: ['D3.anode', 'D4.anode', 'RL.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['Vpeak_out = Vpeak_in - 2 * Vf = 12 - 1.4 = 10.6 V'],
+      explanation: '4-diode full-wave bridge rectifier driving a 1kohm load.',
+    };
+  }
+
+  if (/half[-\s]?wave|rectifier/.test(lower)) {
+    return {
+      name: 'Half-Wave Rectifier',
+      analysisType: 'transient',
+      frequencyHz: 50,
+      components: [
+        { id: 'V1', type: 'ac_source', value: 12, unit: 'V', frequencyHz: 50 },
+        { id: 'D1', type: 'diode', value: 0.7, unit: 'V' },
+        { id: 'RL', type: 'resistor', value: 1, unit: 'kohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VIN', connections: ['V1.positive', 'D1.anode'] },
+        { name: 'VOUT', connections: ['D1.cathode', 'RL.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'RL.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['Vpeak_out = Vpeak_in - 0.7V = 11.3 V'],
+      explanation: 'Half-wave diode rectifier feeding a 1kohm load.',
+    };
+  }
+
+  if (/\b(and|or|not|nand|nor|xor)\s+gate\b|\blogic\b/.test(lower)) {
+    const gateType = lower.includes('nand')
+      ? 'nand_gate'
+      : lower.includes('nor')
+      ? 'nor_gate'
+      : lower.includes('xor')
+      ? 'xor_gate'
+      : lower.includes('or gate')
+      ? 'or_gate'
+      : lower.includes('not')
+      ? 'not_gate'
+      : 'and_gate';
+    const isNot = gateType === 'not_gate';
+    return {
+      name: `${gateType.replace('_', ' ').toUpperCase()} Test Circuit`,
+      analysisType: 'dc',
+      components: [
+        { id: 'V1', type: 'dc_source', value: 5, unit: 'V' },
+        { id: 'R1', type: 'resistor', value: 10, unit: 'kohm' },
+        ...(isNot ? [] : [{ id: 'R2', type: 'resistor', value: 10, unit: 'kohm' }]),
+        { id: 'U1', type: gateType, value: 5, unit: 'V' },
+        { id: 'RL', type: 'resistor', value: 1, unit: 'kohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VCC', connections: ['V1.positive', 'R1.pin1', ...(isNot ? [] : ['R2.pin1']), 'U1.vcc'] },
+        ...(isNot
+          ? [{ name: 'IN_A', connections: ['R1.pin2', 'U1.in'] }]
+          : [
+              { name: 'IN_A', connections: ['R1.pin2', 'U1.in1'] },
+              { name: 'IN_B', connections: ['R2.pin2', 'U1.in2'] },
+            ]),
+        { name: 'VOUT', connections: ['U1.out', 'RL.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'U1.gnd', 'RL.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['Logic supply = 5.0 V'],
+      explanation: `5V ${gateType} logic circuit with pull-up inputs and 1kohm output load.`,
+    };
+  }
+
+  if (/\brlc\b|resonan/.test(lower)) {
+    return {
+      name: 'Series RLC Resonant Circuit',
+      analysisType: 'ac',
+      frequencyHz: 1000,
+      components: [
+        { id: 'V1', type: 'ac_source', value: 5, unit: 'V', frequencyHz: 1000 },
+        { id: 'R1', type: 'resistor', value: 100, unit: 'ohm' },
+        { id: 'L1', type: 'inductor', value: 25.3, unit: 'mH' },
+        { id: 'C1', type: 'capacitor', value: 1, unit: 'uF' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VIN', connections: ['V1.positive', 'R1.pin1'] },
+        { name: 'N1', connections: ['R1.pin2', 'L1.pin1'] },
+        { name: 'VOUT', connections: ['L1.pin2', 'C1.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'C1.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['f0 = 1 / (2 * pi * sqrt(L * C)) = 1000 Hz'],
+      explanation: 'Series RLC resonant circuit tuned to ~1 kHz.',
+    };
+  }
+
+  if (/\brl\b/.test(lower)) {
+    return {
+      name: '1kHz RL Low-Pass Circuit',
+      analysisType: 'ac',
+      frequencyHz: 1000,
+      components: [
+        { id: 'V1', type: 'ac_source', value: 5, unit: 'V', frequencyHz: 1000 },
+        { id: 'L1', type: 'inductor', value: 15.9, unit: 'mH' },
+        { id: 'R1', type: 'resistor', value: 100, unit: 'ohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VIN', connections: ['V1.positive', 'L1.pin1'] },
+        { name: 'VOUT', connections: ['L1.pin2', 'R1.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'R1.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['fc = R / (2 * pi * L) = 1000 Hz'],
+      explanation: 'Series RL low-pass circuit with fc ≈ 1 kHz.',
+    };
+  }
+
+  if (/high[-\s]?pass/.test(lower)) {
+    return {
+      name: '1kHz RC High-Pass Filter',
+      analysisType: 'ac',
+      frequencyHz: 1000,
+      components: [
+        { id: 'V1', type: 'ac_source', value: 5, unit: 'V', frequencyHz: 1000 },
+        { id: 'C1', type: 'capacitor', value: 100, unit: 'nF' },
+        { id: 'R1', type: 'resistor', value: 1.59, unit: 'kohm' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VIN', connections: ['V1.positive', 'C1.pin1'] },
+        { name: 'VOUT', connections: ['C1.pin2', 'R1.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'R1.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['fc = 1 / (2 * pi * R * C) = 1001 Hz'],
+      explanation: 'First-order passive RC high-pass filter tuned to fc ≈ 1 kHz.',
+    };
+  }
+
+  if (/\bled\b|\bdiode\b|\bbattery\b|\blight\b/.test(lower)) {
+    return {
+      analysisType: 'dc',
+      components: [
+        { id: 'V1', type: 'battery', value: 9, unit: 'V' },
+        { id: 'R1', type: 'resistor', value: 350, unit: 'ohm' },
+        { id: 'D1', type: 'led', value: 2, unit: 'V' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'N1', connections: ['V1.positive', 'R1.pin1'] },
+        { name: 'N2', connections: ['R1.pin2', 'D1.anode'] },
+        { name: 'GND', connections: ['V1.negative', 'D1.cathode', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['R = (Vs - Vf) / I = (9V - 2V) / 20mA = 350 Ω'],
+      explanation: '9V battery drives a red LED (Vf = 2.0V) through a 350Ω current-limiting resistor (~20mA).',
+    };
+  }
+
   return {
-    analysisType: 'dc',
-    components: [
-      { id: 'V1', type: 'battery', value: 9, unit: 'V' },
-      { id: 'R1', type: 'resistor', value: 350, unit: 'ohm' },
-      { id: 'D1', type: 'led', value: 2, unit: 'V' },
-      { id: 'GND', type: 'ground', value: 0, unit: 'V' },
-    ],
-    nets: [
-      { name: 'N1', connections: ['V1.positive', 'R1.pin1'] },
-      { name: 'N2', connections: ['R1.pin2', 'D1.anode'] },
-      { name: 'GND', connections: ['V1.negative', 'D1.cathode', 'GND.gnd'] },
-    ],
+    unsupported: true,
+    reason: 'Unsupported circuit prompt: could not map request to a supported circuit family in the 25-part component library.',
+    components: [],
+    nets: [],
     ground: 'GND',
-    formulas: ['R = (Vs - Vf) / I = (9V - 2V) / 20mA = 350 Ω'],
-    explanation: '9V battery drives a red LED (Vf = 2.0V) through a 350Ω current-limiting resistor (~20mA).',
   };
 }
 

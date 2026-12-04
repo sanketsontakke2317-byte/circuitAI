@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CircuitModel } from '../circuit/model/CircuitModel';
+import { validateCircuitNetlist } from '../circuit/erc/validateNetlist';
 import { initializeCircuitDatabase, saveCircuitRecord } from '../database/circuitDatabase';
-import { simulateCircuit } from '../simulation/adapters/simulator';
+import { simulateCircuitAsync } from '../simulation/adapters/simulator';
 
 export type SimulationTabName =
   | 'Simulation Results'
@@ -122,6 +123,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     const errors: Array<{ message: string; componentId?: string }> = [];
+
+    if (activeCircuit.netlist) {
+      const erc = validateCircuitNetlist(activeCircuit.netlist);
+      if (!erc.valid) {
+        for (const issue of erc.errors) {
+          errors.push({ message: issue.message, componentId: issue.componentId });
+        }
+        setValidationErrors(errors);
+        return errors;
+      }
+    }
+
     let hasGround = false;
 
     const graph: Record<string, string[]> = {};
@@ -154,6 +167,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (activeCircuit.components.length > 0) {
+      // All ground symbols are electrically connected to the 0V reference node
+      const gndIds = activeCircuit.components.filter((c) => c.type === 'ground').map((c) => c.id);
+      for (let i = 1; i < gndIds.length; i++) {
+        graph[gndIds[0]]?.push(gndIds[i]);
+        graph[gndIds[i]]?.push(gndIds[0]);
+      }
+
       const visited = new Set<string>();
       const queue = [activeCircuit.components[0].id];
       while (queue.length > 0) {
@@ -207,17 +227,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return;
     }
 
-    const results = simulateCircuit(newCircuit);
-    setSimulationResults(results);
-    setIsSimulating(false);
+    void simulateCircuitAsync(newCircuit).then((results) => {
+      setSimulationResults(results);
+      setIsSimulating(false);
 
-    void saveCircuitRecord(
-      newCircuit,
-      results,
-      results && 'calculations' in results ? results.calculations : [],
-      (results && 'explanation' in results ? results.explanation : undefined) || newCircuit.explanation
-    ).then((rec) => {
-      markSaved(rec.savedAt);
+      void saveCircuitRecord(
+        newCircuit,
+        results,
+        results && 'calculations' in results ? results.calculations : [],
+        (results && 'explanation' in results ? results.explanation : undefined) || newCircuit.explanation
+      ).then((rec) => {
+        markSaved(rec.savedAt);
+      });
     });
   };
 

@@ -124,6 +124,8 @@ export type CircuitNetlist = z.infer<typeof CircuitNetlistSchema>;
 export const CIRCUIT_NETLIST_LLM_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
+    unsupported: { type: 'boolean', description: 'Set to true ONLY if the requested circuit requires parts outside the supported library' },
+    reason: { type: 'string', description: 'Clear explanation if unsupported=true' },
     name: { type: 'string', description: 'Short descriptive circuit title' },
     analysisType: { type: 'string', enum: ['dc', 'transient', 'ac'] },
     frequencyHz: { type: 'number', description: 'Primary signal frequency in Hz when applicable' },

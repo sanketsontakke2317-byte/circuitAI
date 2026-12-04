@@ -15,10 +15,17 @@ export interface ErcIssue {
     | 'SHORTED_SOURCE'
     | 'CONFLICTING_PARALLEL_SOURCES'
     | 'MISSING_CURRENT_LIMITING_RESISTOR'
-    | 'POLARITY_REVERSED';
+    | 'POLARITY_REVERSED'
+    | 'RATING_EXCEEDED'
+    | 'TOPOLOGY_ERROR'
+    | 'PROMPT_MISMATCH';
   message: string;
   componentId?: string;
   netName?: string;
+}
+
+export interface ValidateNetlistOptions {
+  prompt?: string;
 }
 
 export interface ErcResult {
@@ -55,7 +62,7 @@ function isSwitchClosed(comp: NetlistComponent): boolean {
   return v === 'closed' || v === '1' || v === 'true';
 }
 
-export function validateCircuitNetlist(rawInput: unknown): ErcResult {
+export function validateCircuitNetlist(rawInput: unknown, options: ValidateNetlistOptions = {}): ErcResult {
   const parsed = CircuitNetlistSchema.safeParse(rawInput);
   if (!parsed.success) {
     return {
@@ -143,16 +150,18 @@ export function validateCircuitNetlist(rawInput: unknown): ErcResult {
     }
   }
 
-  // 2. Floating / unconnected pins
+  // 2. Floating / unconnected required pins
   for (const comp of netlist.components) {
     const spec = COMPONENT_LIBRARY[comp.type];
     const used = compUsedPins.get(comp.id) ?? new Set<string>();
-    const missingPins = spec.pins.filter((p) => !used.has(p));
+    const missingPins = spec.pinSpecs
+      .filter((p) => p.required && !used.has(p.name))
+      .map((p) => `${p.name} (pin ${p.number})`);
     if (missingPins.length > 0) {
       errors.push({
         code: 'FLOATING_PIN',
         componentId: comp.id,
-        message: `Component "${comp.id}" (${comp.type}) has unconnected pin(s): ${missingPins.join(', ')}.`,
+        message: `Component "${comp.id}" (${comp.type}) has unconnected required pin(s): ${missingPins.join(', ')}.`,
       });
     }
   }
@@ -458,6 +467,257 @@ export function validateCircuitNetlist(rawInput: unknown): ErcResult {
           }
         }
       }
+    }
+  }
+
+  // 8. Topology rules per circuit family & maxRatings / decoupling checks
+  const netMembers = new Map<string, string[]>();
+  for (const net of netlist.nets) {
+    netMembers.set(net.name, net.connections);
+  }
+
+  const getNet = (compId: string, pin: string) => pinToNet.get(`${compId}.${pin}`);
+  const resistorsOnNet = (netName?: string) => {
+    if (!netName) return [];
+    return netlist.components.filter(
+      (c) => c.type === 'resistor' && (getNet(c.id, 'pin1') === netName || getNet(c.id, 'pin2') === netName)
+    );
+  };
+  const capsOnNet = (netName?: string) => {
+    if (!netName) return [];
+    return netlist.components.filter((c) => {
+      if (c.type === 'capacitor') {
+        return getNet(c.id, 'pin1') === netName || getNet(c.id, 'pin2') === netName;
+      }
+      if (c.type === 'electrolytic_capacitor') {
+        return getNet(c.id, 'positive') === netName || getNet(c.id, 'negative') === netName;
+      }
+      return false;
+    });
+  };
+  const otherPinNet = (c: NetlistComponent, knownNet: string): string | undefined => {
+    if (c.type === 'resistor') {
+      const n1 = getNet(c.id, 'pin1');
+      const n2 = getNet(c.id, 'pin2');
+      return n1 === knownNet ? n2 : n1;
+    }
+    if (c.type === 'capacitor') {
+      const n1 = getNet(c.id, 'pin1');
+      const n2 = getNet(c.id, 'pin2');
+      return n1 === knownNet ? n2 : n1;
+    }
+    if (c.type === 'electrolytic_capacitor') {
+      const n1 = getNet(c.id, 'positive');
+      const n2 = getNet(c.id, 'negative');
+      return n1 === knownNet ? n2 : n1;
+    }
+    return undefined;
+  };
+
+  // Supply voltage rating checks
+  const maxSupplyV = netlist.components
+    .filter((c) => c.type === 'dc_source' || c.type === 'battery')
+    .reduce((mx, s) => Math.max(mx, getSourceVoltage(s)), 0);
+
+  for (const comp of netlist.components) {
+    const spec = COMPONENT_LIBRARY[comp.type];
+    if (spec.maxRatings && spec.category !== 'source' && maxSupplyV > 0) {
+      if (
+        (comp.type === 'timer555' ||
+          comp.type === 'and_gate' ||
+          comp.type === 'or_gate' ||
+          comp.type === 'not_gate' ||
+          comp.type === 'nand_gate' ||
+          comp.type === 'nor_gate' ||
+          comp.type === 'xor_gate') &&
+        maxSupplyV > spec.maxRatings.maxVoltageV
+      ) {
+        errors.push({
+          code: 'RATING_EXCEEDED',
+          componentId: comp.id,
+          message: `Supply ${maxSupplyV}V exceeds max voltage rating (${spec.maxRatings.maxVoltageV}V) for ${comp.type} "${comp.id}".`,
+        });
+      }
+    }
+
+    if (comp.type === 'timer555') {
+      const nVcc = getNet(comp.id, 'vcc');
+      const nGnd = getNet(comp.id, 'gnd');
+      const nReset = getNet(comp.id, 'reset');
+      const nCtrl = getNet(comp.id, 'ctrl');
+      const nTrig = getNet(comp.id, 'trig');
+      const nThresh = getNet(comp.id, 'thresh');
+      const nDisch = getNet(comp.id, 'disch');
+
+      if (nGnd !== netlist.ground) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `555 timer "${comp.id}" pin 1 (gnd) must connect to ground net "${netlist.ground}".`,
+        });
+      }
+      if (!nVcc || nVcc === netlist.ground) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `555 timer "${comp.id}" pin 8 (vcc) must connect to positive supply.`,
+        });
+      }
+      if (!nReset || nReset === netlist.ground) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `555 timer "${comp.id}" pin 4 (reset) must be tied high (VCC), not floating or grounded.`,
+        });
+      }
+      // Pin 5 (ctrl) decoupling check
+      const ctrlCaps = capsOnNet(nCtrl).filter((c) => otherPinNet(c, nCtrl!) === netlist.ground);
+      if (!nCtrl || ctrlCaps.length === 0) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `555 timer "${comp.id}" pin 5 (ctrl) must connect to "${netlist.ground}" via a decoupling capacitor (e.g. 10nF).`,
+        });
+      }
+      if (nDisch && (nDisch === nVcc || nDisch === netlist.ground)) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `555 timer "${comp.id}" pin 7 (disch) must not be shorted directly to VCC or GND; connect it to the R1-R2 timing junction.`,
+        });
+      }
+      // Astable check: trig and thresh tied together -> must have timing cap to GND & R2 to disch
+      if (nTrig && nThresh && nTrig === nThresh) {
+        const timingCaps = capsOnNet(nTrig).filter((c) => otherPinNet(c, nTrig) === netlist.ground);
+        if (timingCaps.length === 0) {
+          errors.push({
+            code: 'TOPOLOGY_ERROR',
+            componentId: comp.id,
+            message: `555 astable "${comp.id}": pins 2 (trig) and 6 (thresh) on net "${nTrig}" require a timing capacitor to "${netlist.ground}".`,
+          });
+        }
+        const r2BetweenTimingAndDisch = resistorsOnNet(nTrig).filter((r) => otherPinNet(r, nTrig) === nDisch);
+        const r1BetweenDischAndVcc = resistorsOnNet(nDisch).filter((r) => otherPinNet(r, nDisch!) === nVcc);
+        if (r2BetweenTimingAndDisch.length === 0 || r1BetweenDischAndVcc.length === 0) {
+          errors.push({
+            code: 'TOPOLOGY_ERROR',
+            componentId: comp.id,
+            message: `555 astable "${comp.id}": connect R1 between VCC and disch (pin 7), and R2 between disch (pin 7) and trig/thresh (pins 2 & 6).`,
+          });
+        }
+      }
+    }
+
+    if (comp.type === 'opamp') {
+      const nOut = getNet(comp.id, 'output');
+      const nInv = getNet(comp.id, 'inverting');
+      const nNonInv = getNet(comp.id, 'non_inverting');
+      if (nInv && nNonInv && nInv === nNonInv) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `Op-amp "${comp.id}" inputs (inverting and non_inverting) are shorted together.`,
+        });
+      }
+      const hasNegFeedback =
+        (nOut && nInv && nOut === nInv) ||
+        (nInv !== netlist.ground &&
+          (resistorsOnNet(nOut).some((r) => otherPinNet(r, nOut!) === nInv) ||
+            capsOnNet(nOut).some((c) => otherPinNet(c, nOut!) === nInv)));
+      if (!hasNegFeedback) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `Op-amp "${comp.id}" requires negative feedback from output to inverting input.`,
+        });
+      }
+    }
+
+    if (comp.type === 'regulator7805') {
+      const nIn = getNet(comp.id, 'in');
+      const nOut = getNet(comp.id, 'out');
+      const nGnd = getNet(comp.id, 'gnd');
+      if (nGnd !== netlist.ground) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `7805 regulator "${comp.id}" pin 2 (gnd) must connect to "${netlist.ground}".`,
+        });
+      }
+      if (maxSupplyV > 0 && maxSupplyV < 7) {
+        errors.push({
+          code: 'RATING_EXCEEDED',
+          componentId: comp.id,
+          message: `7805 regulator "${comp.id}" requires input >= 7V for 5V regulation (found ${maxSupplyV}V).`,
+        });
+      }
+      const hasDecoupling =
+        capsOnNet(nIn).some((c) => otherPinNet(c, nIn!) === netlist.ground) ||
+        capsOnNet(nOut).some((c) => otherPinNet(c, nOut!) === netlist.ground);
+      if (!hasDecoupling) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `7805 regulator "${comp.id}" requires at least one decoupling capacitor to "${netlist.ground}".`,
+        });
+      }
+    }
+
+    if (comp.type === 'npn' || comp.type === 'pnp') {
+      const nB = getNet(comp.id, 'base');
+      const nC = getNet(comp.id, 'collector');
+      const nE = getNet(comp.id, 'emitter');
+      if (nC && nE && nC === nE) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `Transistor "${comp.id}" collector and emitter are shorted on "${nC}".`,
+        });
+      }
+      // Base should not be directly shorted to a >1V voltage source without resistor
+      const directSrcAtBase = netlist.components.some(
+        (s) =>
+          (s.type === 'dc_source' || s.type === 'battery') &&
+          getSourceVoltage(s) > 1.0 &&
+          getNet(s.id, 'positive') === nB &&
+          getNet(s.id, 'negative') === nE
+      );
+      if (directSrcAtBase) {
+        errors.push({
+          code: 'TOPOLOGY_ERROR',
+          componentId: comp.id,
+          message: `Transistor "${comp.id}" base-emitter junction is driven directly by a voltage source without a base current-limiting resistor.`,
+        });
+      }
+    }
+  }
+
+  // 9. Prompt-to-circuit verification (when prompt is provided)
+  if (options.prompt && options.prompt.trim().length > 0) {
+    const lowerP = options.prompt.toLowerCase();
+    if (/\b555\b|astable/.test(lowerP) && !netlist.components.some((c) => c.type === 'timer555')) {
+      errors.push({
+        code: 'PROMPT_MISMATCH',
+        message: 'Prompt requested a 555 timer circuit, but no timer555 component is present.',
+      });
+    }
+    if (/op[-\s]?amp/.test(lowerP) && !netlist.components.some((c) => c.type === 'opamp')) {
+      errors.push({
+        code: 'PROMPT_MISMATCH',
+        message: 'Prompt requested an op-amp circuit, but no opamp component is present.',
+      });
+    }
+    if (/\b7805\b/.test(lowerP) && !netlist.components.some((c) => c.type === 'regulator7805')) {
+      errors.push({
+        code: 'PROMPT_MISMATCH',
+        message: 'Prompt requested a 7805 regulator, but no regulator7805 component is present.',
+      });
+    }
+    if (/\bled\b/.test(lowerP) && !netlist.components.some((c) => c.type === 'led')) {
+      errors.push({
+        code: 'PROMPT_MISMATCH',
+        message: 'Prompt requested an LED circuit, but no led component is present.',
+      });
     }
   }
 

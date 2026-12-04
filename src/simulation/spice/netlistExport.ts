@@ -84,14 +84,69 @@ export function netlistToSpice(netlist: CircuitNetlist): string {
         break;
       case 'timer555':
         lines.push(
-          `X_${comp.id} ${nodeOf(comp.id, 'gnd')} ${nodeOf(comp.id, 'trig')} ${nodeOf(comp.id, 'out')} ${nodeOf(comp.id, 'vcc')} ${nodeOf(comp.id, 'disch')} ${nodeOf(comp.id, 'thresh')} ${nodeOf(comp.id, 'vcc')} NE555`
+          `X_${comp.id} ${nodeOf(comp.id, 'gnd')} ${nodeOf(comp.id, 'trig')} ${nodeOf(comp.id, 'out')} ${nodeOf(comp.id, 'reset')} ${nodeOf(comp.id, 'ctrl')} ${nodeOf(comp.id, 'thresh')} ${nodeOf(comp.id, 'disch')} ${nodeOf(comp.id, 'vcc')} NE555`
         );
+        models.add([
+          '.subckt NE555 gnd trig out reset ctrl thresh disch vcc',
+          'R_div1 vcc ctrl 5k',
+          'R_div2 ctrl third 5k',
+          'R_div3 third gnd 5k',
+          '* Smooth behavioral SR latch state node q (0V = discharge/low, 1V = charge/high)',
+          'C_q q gnd 100n IC=1',
+          'R_q q gnd 1e9',
+          'B_latch q gnd I = 1e-3 * ((0.5*(1+tanh(25*(V(reset,gnd)-0.7))))*(0.5*(1+tanh(25*(V(third,gnd)-V(trig,gnd)))))*(1-V(q,gnd)) - ((1-0.5*(1+tanh(25*(V(reset,gnd)-0.7)))) + (0.5*(1+tanh(25*(V(thresh,gnd)-V(ctrl,gnd)))))*(1-0.5*(1+tanh(25*(V(third,gnd)-V(trig,gnd))))))*V(q,gnd))',
+          'B_out out_int gnd V = V(vcc,gnd) * (0.5*(1+tanh(15*(V(q,gnd)-0.5)))) * (0.5*(1+tanh(15*(V(reset,gnd)-0.7))))',
+          'R_out out_int out 25',
+          'B_dis disch gnd I = V(disch,gnd) * (1e-8 + 0.05 * (0.5 * (1 + tanh(15 * (0.35 - V(q,gnd))))))',
+          '.ends NE555',
+          '.options reltol=0.01 itl4=100',
+        ].join('\n'));
         break;
       case 'regulator7805':
         lines.push(
           `X_${comp.id} ${nodeOf(comp.id, 'in')} ${nodeOf(comp.id, 'gnd')} ${nodeOf(comp.id, 'out')} LM7805`
         );
+        models.add([
+          '.subckt LM7805 in gnd out',
+          'R_quiescent in gnd 1k',
+          'B_reg out_int gnd V = min(5.0, max(0, V(in,gnd) - 2.0))',
+          'R_ser out_int out 0.05',
+          '.ends LM7805',
+        ].join('\n'));
         break;
+      case 'and_gate':
+      case 'or_gate':
+      case 'not_gate':
+      case 'nand_gate':
+      case 'nor_gate':
+      case 'xor_gate': {
+        const vdd = si ?? 5;
+        const nVcc = nodeOf(comp.id, 'vcc') !== '0' ? nodeOf(comp.id, 'vcc') : '0';
+        const nGnd = nodeOf(comp.id, 'gnd') !== '0' ? nodeOf(comp.id, 'gnd') : '0';
+        if (comp.type === 'not_gate') {
+          lines.push(
+            `B_${comp.id} ${nodeOf(comp.id, 'out')} ${nGnd} V = (V(${nodeOf(comp.id, 'in')},${nGnd}) < ${vdd / 2}) ? ${vdd} : 0`
+          );
+        } else {
+          const a = `V(${nodeOf(comp.id, 'in1')},${nGnd}) > ${vdd / 2}`;
+          const b = `V(${nodeOf(comp.id, 'in2')},${nGnd}) > ${vdd / 2}`;
+          const expr =
+            comp.type === 'and_gate'
+              ? `(${a} && ${b}) ? ${vdd} : 0`
+              : comp.type === 'or_gate'
+              ? `(${a} || ${b}) ? ${vdd} : 0`
+              : comp.type === 'nand_gate'
+              ? `(${a} && ${b}) ? 0 : ${vdd}`
+              : comp.type === 'nor_gate'
+              ? `(${a} || ${b}) ? 0 : ${vdd}`
+              : `((${a}) != (${b})) ? ${vdd} : 0`;
+          lines.push(`B_${comp.id} ${nodeOf(comp.id, 'out')} ${nGnd} V = ${expr}`);
+        }
+        if (nVcc !== '0') {
+          lines.push(`R_${comp.id}_pwr ${nVcc} ${nGnd} 10k`);
+        }
+        break;
+      }
     }
   }
 
@@ -102,9 +157,10 @@ export function netlistToSpice(netlist: CircuitNetlist): string {
     const f = netlist.frequencyHz || 1000;
     lines.push(`.ac dec 10 ${Math.max(1, f / 100)} ${f * 100}`);
   } else if (analysisType === 'transient') {
-    const f = netlist.frequencyHz || 1000;
-    const stop = 2 / f;
-    lines.push(`.tran ${(stop / 100).toExponential(2)} ${stop.toExponential(2)}`);
+    const has555 = netlist.components.some((c) => c.type === 'timer555');
+    const f = netlist.frequencyHz || (has555 ? 1.4 : 1000);
+    const stop = has555 ? Math.min(6, Math.max(0.01, 4 / Math.max(0.1, f))) : 2 / Math.max(0.1, f);
+    lines.push(`.tran ${(stop / 300).toExponential(2)} ${stop.toExponential(2)} uic`);
   } else {
     lines.push('.op');
   }

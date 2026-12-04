@@ -23,6 +23,8 @@
     "chart.js": "^4.5.1",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
+    "eecircuit-engine": "^1.9.0",
+    "elkjs": "^0.12.2",
     "express": "^5.3.0",
     "lucide-react": "^1.52.0",
     "react": "^19.2.8",

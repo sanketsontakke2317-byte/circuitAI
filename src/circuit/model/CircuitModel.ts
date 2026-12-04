@@ -13,6 +13,9 @@ export interface CircuitConnection {
   sourcePin: string;
   target: string;
   targetPin: string;
+  netName?: string;
+  routedPoints?: Array<{ x: number; y: number }>;
+  junctionPoints?: Array<{ x: number; y: number }>;
 }
 
 export interface CircuitModel {

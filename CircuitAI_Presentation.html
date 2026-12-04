@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CircuitAI — 12-Slide Presentation</title>
+<style>
+  :root {
+    --navy: #0f172a;
+    --dark: #1e293b;
+    --muted: #475569;
+    --blue: #2563eb;
+    --blue-lt: #eff6ff;
+    --teal: #0d9488;
+    --teal-lt: #f0fdfa;
+    --amber: #d97706;
+    --amber-lt: #fffbeb;
+    --red: #dc2626;
+    --red-lt: #fef2f2;
+    --bg: #f8fafc;
+    --border: #cbd5e1;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", Calibri, system-ui, -apple-system, sans-serif;
+    background: #020617;
+    color: var(--dark);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .toolbar {
+    width: min(1160px, 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    color: #e2e8f0;
+    margin-bottom: 10px;
+    font-size: 13px;
+    gap: 12px;
+  }
+  .toolbar .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .toolbar button {
+    background: #1e293b;
+    color: #f8fafc;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .toolbar button:hover { background: #2563eb; border-color: #3b82f6; }
+  .toolbar button:disabled { opacity: 0.4; cursor: default; }
+
+  .deck {
+    width: min(1160px, 100%);
+    aspect-ratio: 16 / 9;
+    position: relative;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 25px 60px rgba(0,0,0,0.6);
+    background: var(--bg);
+  }
+  .slide {
+    display: none;
+    width: 100%;
+    height: 100%;
+    padding: 34px 44px 28px;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--bg);
+    border-top: 6px solid var(--blue);
+  }
+  .slide.active { display: flex; }
+  .slide.dark {
+    background: var(--navy);
+    color: #f8fafc;
+    border-top-color: #60a5fa;
+  }
+  .hdr h1 { font-size: 28px; color: var(--navy); font-weight: 700; line-height: 1.2; }
+  .hdr p { font-size: 14px; color: var(--muted); margin-top: 4px; }
+  .footer {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--muted);
+    border-top: 1px solid #e2e8f0;
+    padding-top: 8px;
+  }
+  .dark .footer { color: #94a3b8; border-top-color: #334155; }
+
+  .card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card.blue { background: var(--blue-lt); border-color: #93c5fd; border-left: 5px solid var(--blue); }
+  .card.teal { background: var(--teal-lt); border-color: #99f6e4; border-left: 5px solid var(--teal); }
+  .card.amber { background: var(--amber-lt); border-color: #fcd34d; border-left: 5px solid var(--amber); }
+  .card.red { background: var(--red-lt); border-color: #fca5a5; border-left: 5px solid var(--red); }
+  .card.accent-blue { border-left: 5px solid var(--blue); }
+  .card.accent-teal { border-left: 5px solid var(--teal); }
+  .card.accent-amber { border-left: 5px solid var(--amber); }
+  .card.accent-navy { border-left: 5px solid var(--navy); }
+  .card h3 { font-size: 15px; color: var(--navy); margin-bottom: 5px; }
+  .card p, .card li { font-size: 13px; line-height: 1.45; color: var(--dark); }
+
+  .row { display: flex; gap: 14px; align-items: stretch; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .arrow-r { display: flex; align-items: center; color: var(--amber); font-size: 26px; font-weight: 900; }
+
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
+  th { background: var(--navy); color: #fff; text-align: left; padding: 10px 14px; font-size: 13px; }
+  td { padding: 10px 14px; font-size: 12.5px; border-top: 1px solid #e2e8f0; vertical-align: middle; }
+  tr:nth-child(even) td { background: var(--blue-lt); }
+  .yr { font-weight: 700; color: var(--blue); width: 70px; }
+
+  .flow-box {
+    border-radius: 10px; padding: 10px 14px; font-weight: 700; font-size: 13px; text-align: center;
+    border: 1px solid var(--border);
+  }
+  @media print {
+    body { background: #fff; padding: 0; }
+    .toolbar { display: none; }
+    .deck { width: 100%; box-shadow: none; border-radius: 0; aspect-ratio: auto; }
+    .slide { display: flex !important; page-break-after: always; height: 100vh; }
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div><strong>CircuitAI</strong> — Use ← / → arrow keys or buttons to navigate</div>
+    <div class="btns">
+      <button id="prevBtn" onclick="go(-1)">← Previous</button>
+      <span id="counter" style="padding:6px 10px; font-weight:700;">1 / 12</span>
+      <button id="nextBtn" onclick="go(1)">Next →</button>
+      <button onclick="document.querySelector('.deck').requestFullscreen?.()">Fullscreen</button>
+      <button onclick="window.print()">Print / Save PDF</button>
+    </div>
+  </div>
+
+  <div class="deck">
+    <!-- SLIDE 1 -->
+    <section class="slide dark active">
+      <div style="display:flex; gap:36px; align-items:center; flex:1;">
+        <div style="flex:1.25;">
+          <div style="font-size:48px; font-weight:800; color:#60a5fa; letter-spacing:-1px;">CircuitAI</div>
+          <div style="font-size:28px; font-weight:700; color:#f8fafc; margin-top:6px;">AI Prompt-Based Circuit Designer and Simulator</div>
+          <p style="font-size:16px; color:#cbd5e1; margin-top:16px; line-height:1.5;">
+            Type what you need in plain English. Get a checked, calculated, drawn, and simulated circuit.
+          </p>
+          <div style="margin-top:34px; background:#1e293b; border:1px solid #334155; border-left:5px solid #f59e0b; border-radius:10px; padding:14px 18px;">
+            <div style="font-size:15px; font-weight:700; color:#fff;">Presented by: [Your Name]</div>
+            <div style="font-size:13.5px; color:#cbd5e1; margin-top:4px;">Guide: [Guide Name] &nbsp;|&nbsp; [College / Department Name]</div>
+          </div>
+        </div>
+        <div style="flex:0.95; display:flex; justify-content:center;">
+          <svg viewBox="0 0 360 270" width="100%" style="max-width:390px; background:#1e293b; border-radius:14px; border:1px solid #334155;">
+            <polyline points="75,115 75,55 135,55" fill="none" stroke="#94a3b8" stroke-width="4" stroke-linecap="round"/>
+            <polyline points="225,55 290,55 290,112" fill="none" stroke="#94a3b8" stroke-width="4" stroke-linecap="round"/>
+            <polyline points="290,158 290,215 75,215 75,145" fill="none" stroke="#94a3b8" stroke-width="4" stroke-linecap="round"/>
+            <line x1="50" y1="115" x2="100" y2="115" stroke="#60a5fa" stroke-width="5"/>
+            <line x1="62" y1="145" x2="88" y2="145" stroke="#60a5fa" stroke-width="5"/>
+            <polyline points="135,55 147,55 157,38 171,72 185,38 199,72 213,38 225,55" fill="none" stroke="#2dd4bf" stroke-width="4" stroke-linejoin="round"/>
+            <circle cx="290" cy="135" r="34" fill="#f59e0b" opacity="0.22"/>
+            <polygon points="270,115 310,115 290,152" fill="#f59e0b" stroke="#fbbf24" stroke-width="2"/>
+            <line x1="270" y1="152" x2="310" y2="152" stroke="#fbbf24" stroke-width="4"/>
+            <line x1="316" y1="114" x2="338" y2="96" stroke="#fbbf24" stroke-width="3"/>
+            <line x1="322" y1="132" x2="344" y2="118" stroke="#fbbf24" stroke-width="3"/>
+            <line x1="180" y1="215" x2="180" y2="232" stroke="#94a3b8" stroke-width="3"/>
+            <line x1="162" y1="232" x2="198" y2="232" stroke="#94a3b8" stroke-width="4"/>
+            <line x1="168" y1="240" x2="192" y2="240" stroke="#94a3b8" stroke-width="3"/>
+            <line x1="174" y1="248" x2="186" y2="248" stroke="#94a3b8" stroke-width="2"/>
+            <text x="180" y="135" text-anchor="middle" fill="#f8fafc" font-size="14" font-weight="700">9V → Resistor → LED</text>
+            <text x="180" y="156" text-anchor="middle" fill="#94a3b8" font-size="11">Checked • Drawn • Simulated</text>
+          </svg>
+        </div>
+      </div>
+      <div class="footer"><span>CircuitAI Project</span><span>1 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 2 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Introduction to the System</h1>
+        <p>Turning plain English into verified electronic circuits for students and beginners</p>
+      </div>
+      <div class="card blue">
+        <h3>Why CircuitAI?</h3>
+        <p>Designing a circuit by hand takes time and deep theory. CircuitAI lets anyone describe a circuit in one sentence while deterministic software checks every wire, computes safe values, draws the schematic, and simulates voltages and currents.</p>
+      </div>
+      <div class="row">
+        <div class="card blue" style="flex:1"><h3>1. You Type</h3><p>“Design an LED circuit with a 9V battery.”</p></div>
+        <div class="arrow-r">→</div>
+        <div class="card teal" style="flex:1"><h3>2. AI Plans</h3><p>Gemini lists the parts and pin connections in strict JSON.</p></div>
+        <div class="arrow-r">→</div>
+        <div class="card amber" style="flex:1"><h3>3. Code Checks</h3><p>Software calculates values, snaps standard parts, and catches wiring errors.</p></div>
+        <div class="arrow-r">→</div>
+        <div class="card accent-navy" style="flex:1"><h3>4. You Get</h3><p>Interactive diagram, waveforms, SPICE netlist, and BOM.</p></div>
+      </div>
+      <div class="card accent-teal">
+        <h3>Core Principle: AI Suggests, Program Code Verifies</h3>
+        <p>The AI never guesses coordinates or does circuit math alone. Program code enforces safety rules, runs formulas, draws wires strictly from nets, and simulates the circuit.</p>
+      </div>
+      <div class="footer"><span>Introduction</span><span>2 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 3 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Literature Review: IEEE Papers Studied</h1>
+        <p>Three IEEE research papers were reviewed in descending order (2026 → 2025 → 2024)</p>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Year</th><th>Paper Title</th><th>Authors</th><th>Published In</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="yr">2026</td><td>AnalogCoder-Pro: Unifying Analog Circuit Generation and Optimization via Multi-modal LLMs</td><td>Y. Lai et al.</td><td>IEEE Transactions on Computer-Aided Design (TCAD)</td></tr>
+          <tr><td class="yr">2025</td><td>AnalogXpert: Automating Analog Topology Synthesis by Incorporating Circuit Design Expertise into Large Language Models</td><td>H. Zhang et al.</td><td>IEEE International Symposium of Electronics Design Automation (ISEDA)</td></tr>
+          <tr><td class="yr">2024</td><td>SPICEPilot: Navigating SPICE Code Generation and Simulation with AI Guidance</td><td>D. Vungarala et al.</td><td>IEEE International Conference on Rebooting Computing (ICRC)</td></tr>
+        </tbody>
+      </table>
+      <div class="card amber">
+        <p><strong>Key Terms:</strong> LLM (Large Language Model) understood natural language and generated structured netlists; SPICE simulated circuit behavior mathematically.</p>
+      </div>
+      <div class="footer"><span>Literature Review (Papers)</span><span>3 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 4 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Literature Review: Findings in Chronological Order</h1>
+        <p>What each paper achieved from 2024 → 2025 → 2026 (past tense)</p>
+      </div>
+      <div class="row" style="flex:1; align-items:stretch;">
+        <div class="card accent-blue" style="flex:1; display:flex; flex-direction:column; justify-content:center; gap:8px;">
+          <h3>2024 — SPICEPilot</h3>
+          <p><strong>What it did:</strong> Used an LLM to generate SPICE simulation scripts with a Python library (PySpice).</p>
+          <p><strong>What it found:</strong> AI models needed strict guidance and automated checks to avoid broken circuit code.</p>
+        </div>
+        <div class="arrow-r">→</div>
+        <div class="card accent-teal" style="flex:1; display:flex; flex-direction:column; justify-content:center; gap:8px;">
+          <h3>2025 — AnalogXpert</h3>
+          <p><strong>What it did:</strong> Assembled circuits from reusable building blocks and guided the AI step by step.</p>
+          <p><strong>What it found:</strong> Checking designs automatically and sending error feedback helped the AI repair mistakes.</p>
+        </div>
+        <div class="arrow-r">→</div>
+        <div class="card accent-amber" style="flex:1; display:flex; flex-direction:column; justify-content:center; gap:8px;">
+          <h3>2026 — AnalogCoder-Pro</h3>
+          <p><strong>What it did:</strong> Combined simulation errors and waveform images to repair topologies and tune values.</p>
+          <p><strong>What it found:</strong> Automated feedback loops outperformed earlier single-shot LLM approaches.</p>
+        </div>
+      </div>
+      <div class="card teal">
+        <h3>Research Gap Identified</h3>
+        <p>Earlier systems targeted expert analog IC designers. Our project applied their validation and repair-loop lessons to build an accessible web tool for students and beginners.</p>
+      </div>
+      <div class="footer"><span>Literature Review (Explanation)</span><span>4 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 5 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Proposed Methodology &amp; Future Scope</h1>
+        <p>How CircuitAI works today (present tense) and how it will grow (future tense)</p>
+      </div>
+      <div>
+        <div style="font-size:14px; font-weight:700; color:var(--blue); margin-bottom:8px;">Proposed Methodology (Present Tense)</div>
+        <div class="row">
+          <div class="card accent-blue" style="flex:1"><h3>1. Understand</h3><p>Reads the prompt and asks clarifying questions if specs are missing.</p></div>
+          <div class="arrow-r">→</div>
+          <div class="card accent-blue" style="flex:1"><h3>2. List (JSON)</h3><p>Gemini returns parts and pin connections in strict JSON format.</p></div>
+          <div class="arrow-r">→</div>
+          <div class="card accent-blue" style="flex:1"><h3>3. Check</h3><p>ERC checks pins, shorts, and polarity; retries up to 3 times.</p></div>
+          <div class="arrow-r">→</div>
+          <div class="card accent-blue" style="flex:1"><h3>4. Calculate</h3><p>Formulas compute values and snap to E-series standards.</p></div>
+          <div class="arrow-r">→</div>
+          <div class="card accent-blue" style="flex:1"><h3>5. Show</h3><p>Auto-layout draws wires from nets; MNA simulates DC, AC &amp; transient.</p></div>
+        </div>
+      </div>
+      <div>
+        <div style="font-size:14px; font-weight:700; color:var(--teal); margin-bottom:8px;">Future Scope (Future Tense)</div>
+        <div class="grid-3">
+          <div class="card teal"><h3>Cloud Project Sharing</h3><p>The platform will add user accounts and cloud databases so users can save and share designs online.</p></div>
+          <div class="card teal"><h3>External ngspice Runner</h3><p>The backend will execute full ngspice simulations for advanced nonlinear and multi-IC circuits.</p></div>
+          <div class="card teal"><h3>Datasheet Rating Alerts</h3><p>The validator will warn users automatically when voltage, current, or power exceeds limits.</p></div>
+        </div>
+      </div>
+      <div class="footer"><span>Methodology &amp; Future Scope</span><span>5 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 6 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Problem Statement and Objectives</h1>
+        <p>Why existing workflows fail beginners and what CircuitAI guarantees</p>
+      </div>
+      <div class="card red">
+        <h3>Problem Statement</h3>
+        <p>Beginners find traditional EDA and SPICE simulators hard to learn. On the other hand, asking a raw AI to draw a circuit directly often produces broken wiring, wrong pin names, missing grounds, or unsafe component values.</p>
+      </div>
+      <div class="grid-2">
+        <div class="card accent-blue"><h3>01 &nbsp;Easy Natural Input</h3><p>Generate or edit circuits from plain English sentences, with clarifying questions when details are unclear.</p></div>
+        <div class="card accent-blue"><h3>02 &nbsp;Verified Wiring (ERC)</h3><p>Check every component, pin name, ground reference, polarity, and short circuit before showing the diagram.</p></div>
+        <div class="card accent-blue"><h3>03 &nbsp;Formula-Based Sizing</h3><p>Compute resistor, capacitor, and timing values using deterministic formulas and standard E-series parts.</p></div>
+        <div class="card accent-blue"><h3>04 &nbsp;Built-in Simulation</h3><p>Compute DC operating points, AC frequency response, and transient waveforms right in the browser.</p></div>
+      </div>
+      <div class="card accent-blue"><h3>05 &nbsp;Clear Errors &amp; Exports</h3><p>Explain mistakes in simple words with suggested fixes, and export SPICE (.cir), SVG, PNG, JSON, Simulation CSV, and BOM.</p></div>
+      <div class="footer"><span>Problem &amp; Objectives</span><span>6 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 7 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>System Architecture</h1>
+        <p>Full-stack TypeScript architecture separating AI synthesis, verification, layout, and simulation</p>
+      </div>
+      <div class="row">
+        <div class="card blue" style="flex:1"><h3>User Screen (React 19)</h3><p>Prompt bar, Clarify card, Edit mode, React Flow canvas, 2D/3D views, Chart.js waveforms.</p></div>
+        <div class="arrow-r">→</div>
+        <div class="card accent-navy" style="flex:1"><h3>Express API Backend</h3><p>Node.js server (/clarify, /generate, /edit, /logs) keeps API keys safe and logs JSONL.</p></div>
+        <div class="arrow-r">→</div>
+        <div class="card teal" style="flex:1"><h3>Gemini 2.5 Flash + Cache</h3><p>Returns strict JSON netlists (responseJsonSchema); SHA-256 cache + offline mock mode.</p></div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; padding-right:16%; color:var(--amber); font-size:26px; font-weight:900;">↓</div>
+      <div class="row">
+        <div class="card blue" style="flex:1"><h3>Results &amp; Exports</h3><p>Node voltages, branch currents, waveforms, SPICE .cir, SVG/PNG, JSON, Sim CSV &amp; BOM.</p></div>
+        <div class="arrow-r">←</div>
+        <div class="card accent-navy" style="flex:1"><h3>Auto-Layout &amp; MNA Solver</h3><p>Places parts on grid, routes wires strictly from nets, solves DC, AC &amp; transient.</p></div>
+        <div class="arrow-r">←</div>
+        <div class="card amber" style="flex:1"><h3>Calculator &amp; ERC Validator</h3><p>19-part Zod library, E-series snapping, pin/ground/LED/polarity checks (max 3 repairs).</p></div>
+      </div>
+      <div class="footer"><span>System Architecture</span><span>7 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 8 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Algorithm: Generate, Check, Calculate, Repair</h1>
+        <p>Step-by-step control loop ensuring valid schematics and accurate part values</p>
+      </div>
+      <div class="row" style="flex:1; gap:20px;">
+        <div style="flex:1.45; display:flex; flex-direction:column; justify-content:space-between; gap:8px;">
+          <div class="card accent-blue"><h3>Step 1: Read &amp; Clarify</h3><p>Read prompt; ask clarifying questions if vague (or use defaults).</p></div>
+          <div class="card accent-blue"><h3>Step 2: Cache &amp; AI JSON</h3><p>Check SHA-256 cache; on miss, ask Gemini for parts, nets, and ground JSON.</p></div>
+          <div class="card accent-blue"><h3>Step 3: Formula Sizing</h3><p>Run deterministic engineering formulas and snap to E6/E12/E24/E96 parts.</p></div>
+          <div class="card accent-blue"><h3>Step 4: ERC Validation</h3><p>Verify pins, floating terminals, ground, shorts, LED resistors, and polarity.</p></div>
+          <div class="card accent-teal"><h3>Step 5: Auto-Repair Loop</h3><p>Send exact error list back to Gemini to fix the JSON (up to 3 retries).</p></div>
+          <div class="card accent-teal"><h3>Step 6: Layout &amp; Simulate</h3><p>Auto-layout wires from nets, generate SPICE, and run DC / AC / Transient solver.</p></div>
+        </div>
+        <div class="card blue" style="flex:0.95; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px;">
+          <div class="flow-box" style="width:88%; background:var(--navy); color:#fff;">Start: User Prompt</div>
+          <div style="color:var(--amber); font-weight:900; font-size:20px;">↓</div>
+          <div class="flow-box" style="width:88%; background:#fff;">Gemini JSON + Formulas</div>
+          <div style="color:var(--amber); font-weight:900; font-size:20px;">↓</div>
+          <div class="flow-box" style="width:88%; background:var(--amber-lt);">ERC Check: Valid?</div>
+          <div style="font-size:12px; font-weight:700; color:var(--teal);">YES (Pass) ↓</div>
+          <div class="flow-box" style="width:88%; background:var(--teal); color:#fff;">Simulate &amp; Draw Schematic</div>
+          <div style="font-size:12px; font-weight:700; color:var(--red); margin-top:6px;">NO → Retry w/ errors (max 3x), else:</div>
+          <div class="flow-box" style="width:88%; background:var(--red-lt); color:var(--red);">Stop &amp; Show Clear Fix</div>
+        </div>
+      </div>
+      <div class="footer"><span>Algorithm</span><span>8 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 9 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Algorithm Mapped to a Real-World Example</h1>
+        <p>Walking through: “Design an LED circuit with a 9V battery”</p>
+      </div>
+      <div class="row" style="flex:1; gap:20px; align-items:center;">
+        <table style="flex:1.45;">
+          <thead><tr><th>Step</th><th>What Happens in the LED Example</th></tr></thead>
+          <tbody>
+            <tr><td class="yr">1. Prompt</td><td>User types: “Design an LED circuit with a 9V battery.”</td></tr>
+            <tr><td class="yr">2. AI List</td><td>Gemini outputs V1 (9V battery), R1 (resistor), D1 (red LED), GND, and 3 nets.</td></tr>
+            <tr><td class="yr">3. Calculate</td><td>R = (9 V − 2 V) ÷ 0.02 A = 350 Ω → snapped safely up to standard 360 Ω (E24).</td></tr>
+            <tr><td class="yr">4. Validate</td><td>ERC checks R1 is in series with D1, D1 anode faces +, and GND is connected.</td></tr>
+            <tr><td class="yr">5. Repair</td><td>If AI forgot R1, ERC tells Gemini: “LED D1 has no current-limiting resistor.”</td></tr>
+            <tr><td class="yr">6. Result</td><td>MNA solves I ≈ 19.4 mA; schematic, waveforms, and SPICE .cir are shown.</td></tr>
+          </tbody>
+        </table>
+        <div style="flex:0.95; display:flex; flex-direction:column; gap:12px;">
+          <svg viewBox="0 0 340 230" width="100%" style="background:#fff; border:1px solid var(--border); border-radius:10px;">
+            <polyline points="65,95 65,45 125,45" fill="none" stroke="#334155" stroke-width="3"/>
+            <polyline points="215,45 275,45 275,92" fill="none" stroke="#334155" stroke-width="3"/>
+            <polyline points="275,134 275,180 65,180 65,120" fill="none" stroke="#334155" stroke-width="3"/>
+            <line x1="45" y1="95" x2="85" y2="95" stroke="#2563eb" stroke-width="4"/>
+            <line x1="55" y1="120" x2="75" y2="120" stroke="#2563eb" stroke-width="4"/>
+            <text x="15" y="100" font-size="11" font-weight="700" fill="#0f172a">V1: 9V</text>
+            <polyline points="125,45 137,45 147,30 161,60 175,30 189,60 203,30 215,45" fill="none" stroke="#0d9488" stroke-width="3"/>
+            <text x="170" y="20" text-anchor="middle" font-size="11" font-weight="700" fill="#0d9488">R1: 360 Ω (E24 safe)</text>
+            <circle cx="275" cy="113" r="28" fill="#f59e0b" opacity="0.22"/>
+            <polygon points="258,95 292,95 275,130" fill="#f59e0b" stroke="#d97706" stroke-width="2"/>
+            <line x1="258" y1="130" x2="292" y2="130" stroke="#d97706" stroke-width="3"/>
+            <text x="275" y="158" text-anchor="middle" font-size="10.5" font-weight="700" fill="#0f172a">D1: Red LED (2V)</text>
+            <rect x="115" y="102" width="110" height="36" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+            <text x="170" y="124" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2563eb">I ≈ 19.4 mA</text>
+            <line x1="170" y1="180" x2="170" y2="195" stroke="#334155" stroke-width="2.5"/>
+            <line x1="154" y1="195" x2="186" y2="195" stroke="#334155" stroke-width="3"/>
+            <line x1="160" y1="201" x2="180" y2="201" stroke="#334155" stroke-width="2.5"/>
+            <line x1="165" y1="207" x2="175" y2="207" stroke="#334155" stroke-width="2"/>
+            <text x="170" y="222" text-anchor="middle" font-size="10" fill="#475569">GND (0 V)</text>
+          </svg>
+          <div class="card amber">
+            <h3>Why the Resistor Matters</h3>
+            <p>Like a tap controlling water flow, R1 limits current below 20 mA so the LED glows safely without burning out.</p>
+          </div>
+        </div>
+      </div>
+      <div class="footer"><span>Real-World Example</span><span>9 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 10 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Technology Used</h1>
+        <p>Actual full-stack technologies powering CircuitAI in the repository</p>
+      </div>
+      <div class="grid-4" style="flex:1; align-content:center;">
+        <div class="card accent-blue"><h3>TypeScript</h3><p>Main language across UI, Express backend, ERC, and solver.</p></div>
+        <div class="card accent-teal"><h3>React 19 + React Flow</h3><p>Interactive drag-and-drop schematic, 2D PCB, and 3D views.</p></div>
+        <div class="card accent-navy"><h3>Node.js + Express</h3><p>Backend API server (/generate, /clarify, /edit, /logs).</p></div>
+        <div class="card accent-amber"><h3>Google Gemini 2.5 Flash</h3><p>Translates prompts into strict JSON netlists (+ mock mode).</p></div>
+        <div class="card accent-blue"><h3>Zod Schema</h3><p>Validates every component, pin, unit, and patch operation.</p></div>
+        <div class="card accent-teal"><h3>MNA Solver &amp; SPICE</h3><p>Solves DC, AC phasors, and transients; exports .cir netlists.</p></div>
+        <div class="card accent-navy"><h3>Chart.js</h3><p>Plots live time-domain and AC frequency waveforms.</p></div>
+        <div class="card accent-amber"><h3>Vitest</h3><p>50 automated tests covering 15 reference circuits and APIs.</p></div>
+      </div>
+      <div class="footer"><span>Technology Stack</span><span>10 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 11 -->
+    <section class="slide">
+      <div class="hdr">
+        <h1>Advantages and Future Scope</h1>
+        <p>Key strengths of the system and next planned enhancements (3 each)</p>
+      </div>
+      <div class="grid-2" style="flex:1; gap:22px;">
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div style="font-size:15px; font-weight:700; color:var(--blue);">Advantages</div>
+          <div class="card accent-blue"><h3>1. Saves Design Time</h3><p>Creates a working circuit from one sentence and supports follow-up edits like “change R1 to 1k”.</p></div>
+          <div class="card accent-blue"><h3>2. Easy to Learn</h3><p>Displays formulas, voltage/current tables, waveforms, and plain-English error fixes side by side.</p></div>
+          <div class="card accent-blue"><h3>3. Prevents Common Errors</h3><p>ERC catches floating pins, shorts, reversed LEDs, and missing resistors before simulation.</p></div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:12px;">
+          <div style="font-size:15px; font-weight:700; color:var(--teal);">Future Scope (Future Tense)</div>
+          <div class="card teal"><h3>1. Cloud Collaboration</h3><p>Users will sign in to save, version, and share circuit projects online across devices.</p></div>
+          <div class="card teal"><h3>2. External ngspice Integration</h3><p>The backend will run native ngspice for advanced nonlinear, thermal, and multi-IC simulations.</p></div>
+          <div class="card teal"><h3>3. Datasheet Safety Warnings</h3><p>The system will alert users if predicted power, voltage, or current exceeds part ratings.</p></div>
+        </div>
+      </div>
+      <div class="footer"><span>Advantages &amp; Future Scope</span><span>11 / 12</span></div>
+    </section>
+
+    <!-- SLIDE 12 -->
+    <section class="slide dark">
+      <div>
+        <div style="font-size:34px; font-weight:800; color:#60a5fa;">Conclusion</div>
+        <p style="font-size:16px; color:#cbd5e1; margin-top:6px;">CircuitAI turns a simple English sentence into a checked, drawn, and simulated circuit.</p>
+      </div>
+      <div class="grid-3">
+        <div style="background:#1e293b; border:1px solid #334155; border-left:5px solid #2563eb; border-radius:10px; padding:18px;">
+          <h3 style="color:#fff; font-size:16px; margin-bottom:6px;">AI Understands</h3>
+          <p style="color:#cbd5e1; font-size:13.5px; line-height:1.5;">Gemini reads the prompt, asks clarifying questions if needed, and proposes a structured netlist.</p>
+        </div>
+        <div style="background:#1e293b; border:1px solid #334155; border-left:5px solid #0d9488; border-radius:10px; padding:18px;">
+          <h3 style="color:#fff; font-size:16px; margin-bottom:6px;">Code Verifies</h3>
+          <p style="color:#cbd5e1; font-size:13.5px; line-height:1.5;">Zod, ERC rules, and deterministic formulas catch wiring mistakes and pick standard part values.</p>
+        </div>
+        <div style="background:#1e293b; border:1px solid #334155; border-left:5px solid #d97706; border-radius:10px; padding:18px;">
+          <h3 style="color:#fff; font-size:16px; margin-bottom:6px;">User Learns</h3>
+          <p style="color:#cbd5e1; font-size:13.5px; line-height:1.5;">Clear schematics, DC/AC/transient waveforms, and exports make electronics fast and approachable.</p>
+        </div>
+      </div>
+      <div style="background:#1e293b; border:1px solid #334155; border-radius:10px; padding:12px 18px; text-align:center; color:#fbbf24; font-size:13.5px;">
+        Note: CircuitAI is a learning and early prototyping tool. Always review component ratings before building real hardware.
+      </div>
+      <div style="text-align:center; font-size:26px; font-weight:700; color:#fff;">Thank You! &nbsp;Any Questions?</div>
+      <div class="footer"><span>Conclusion</span><span>12 / 12</span></div>
+    </section>
+  </div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  let idx = 0;
+  function render() {
+    slides.forEach((s, i) => s.classList.toggle('active', i === idx));
+    document.getElementById('counter').textContent = (idx + 1) + ' / ' + slides.length;
+    document.getElementById('prevBtn').disabled = idx === 0;
+    document.getElementById('nextBtn').disabled = idx === slides.length - 1;
+  }
+  function go(delta) {
+    idx = Math.max(0, Math.min(slides.length - 1, idx + delta));
+    render();
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight' || e.key === ' ') { e.preventDefault(); go(1); }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+  });
+  render();
+</script>
+</body>
+</html>

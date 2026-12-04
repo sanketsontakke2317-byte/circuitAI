@@ -20,7 +20,26 @@ export type SupportedComponentType =
   | 'opamp'
   | 'timer555'
   | 'regulator7805'
+  | 'and_gate'
+  | 'or_gate'
+  | 'not_gate'
+  | 'nand_gate'
+  | 'nor_gate'
+  | 'xor_gate'
   | 'ground';
+
+export const PinSpecSchema = z.object({
+  number: z.number().int().positive(),
+  name: z.string().min(1),
+  label: z.string().min(1),
+  handleId: z.string().min(1),
+  electricalType: z.enum(['power', 'ground', 'input', 'output', 'bidirectional', 'passive']),
+  side: z.enum(['left', 'right', 'top', 'bottom']),
+  offsetRatio: z.number().min(0).max(1),
+  required: z.boolean(),
+});
+
+export type PinSpec = z.infer<typeof PinSpecSchema>;
 
 export const ComponentSpecSchema = z.object({
   type: z.enum([
@@ -42,9 +61,20 @@ export const ComponentSpecSchema = z.object({
     'opamp',
     'timer555',
     'regulator7805',
+    'and_gate',
+    'or_gate',
+    'not_gate',
+    'nand_gate',
+    'nor_gate',
+    'xor_gate',
     'ground',
   ]),
   category: z.enum(['source', 'passive', 'semiconductor', 'ic', 'reference']),
+  dimensions: z.object({
+    width: z.number().positive(),
+    height: z.number().positive(),
+  }),
+  pinSpecs: z.array(PinSpecSchema).min(1),
   pins: z.array(z.string().min(1)).min(1),
   schematicPinMap: z.record(z.string(), z.string()),
   schematicType: z.string().min(1),
@@ -67,6 +97,7 @@ export const ComponentSpecSchema = z.object({
       maxPowerW: z.number().positive(),
     })
     .nullable(),
+  supportParts: z.array(z.string()).default([]),
   defaultValue: z.string(),
   defaultUnit: z.string(),
   description: z.string(),

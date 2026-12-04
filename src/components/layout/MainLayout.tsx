@@ -8,7 +8,7 @@ import SchematicEditor from '../schematic/SchematicEditor';
 import Layout2D from '../schematic/Layout2D';
 import { useAppContext } from '../../context/AppContext';
 import { saveCircuitRecord } from '../../database/circuitDatabase';
-import { simulateCircuit } from '../../simulation/adapters/simulator';
+import { simulateCircuitAsync } from '../../simulation/adapters/simulator';
 
 const View3D = React.lazy(() => import('../schematic/View3D'));
 
@@ -49,21 +49,22 @@ const MainLayout: React.FC = () => {
     setIsSimulating(true);
 
     const errors = validateCircuit();
-    setTimeout(() => {
-      if (errors.length > 0) {
-        setSimulationResults({ error: errors[0].message, status: 'Error' });
-      } else {
-        const results = simulateCircuit(circuit);
-        setSimulationResults(results);
-        void saveCircuitRecord(
-          circuit,
-          results,
-          results && 'calculations' in results ? results.calculations : [],
-          (results && 'explanation' in results ? results.explanation : undefined) || circuit.explanation
-        ).then((rec) => markSaved(rec.savedAt));
-      }
+    if (errors.length > 0) {
+      setSimulationResults({ error: errors[0].message, status: 'Error' });
       setIsSimulating(false);
-    }, 80);
+      return;
+    }
+
+    void simulateCircuitAsync(circuit).then((results) => {
+      setSimulationResults(results);
+      void saveCircuitRecord(
+        circuit,
+        results,
+        results && 'calculations' in results ? results.calculations : [],
+        (results && 'explanation' in results ? results.explanation : undefined) || circuit.explanation
+      ).then((rec) => markSaved(rec.savedAt));
+      setIsSimulating(false);
+    });
   };
 
   const handleNewCircuit = () => {
