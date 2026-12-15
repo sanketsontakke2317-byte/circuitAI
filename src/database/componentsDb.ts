@@ -1,4 +1,6 @@
 import type { ComponentCategory, ComponentDefinition } from './types';
+import { COMPONENT_LIBRARY, type ComponentSpec } from '../circuit/schema/componentLibrary';
+import type { CircuitModel } from '../circuit/model/CircuitModel';
 
 export const COMPONENT_DATABASE: ComponentDefinition[] = [
   // ==================== POWER SOURCES ====================
@@ -1782,14 +1784,41 @@ export const EXTRA_LIBRARY_COMPONENTS: ComponentDefinition[] = [
   },
 ];
 
+const CANONICAL_BY_SCHEMATIC_TYPE = new Map<string, ComponentSpec>();
+for (const spec of Object.values(COMPONENT_LIBRARY)) {
+  if (!CANONICAL_BY_SCHEMATIC_TYPE.has(spec.schematicType)) {
+    CANONICAL_BY_SCHEMATIC_TYPE.set(spec.schematicType, spec);
+  }
+}
+// Extra UI aliases that map to canonical SPICE-verified parts
+CANONICAL_BY_SCHEMATIC_TYPE.set('resistorVertical', COMPONENT_LIBRARY.resistor);
+CANONICAL_BY_SCHEMATIC_TYPE.set('rectifierDiode', COMPONENT_LIBRARY.diode);
+CANONICAL_BY_SCHEMATIC_TYPE.set('pushButton', COMPONENT_LIBRARY.switch);
+
+function enrichWithCanonicalSpec(def: ComponentDefinition): ComponentDefinition {
+  const spec = CANONICAL_BY_SCHEMATIC_TYPE.get(def.type);
+  if (!spec) {
+    return { ...def, spiceVerified: false };
+  }
+  return {
+    ...def,
+    canonicalType: spec.type,
+    spiceVerified: true,
+    maxRatings: spec.maxRatings,
+    polarityRule: spec.polarityRule,
+  };
+}
+
 export const ALL_LIBRARY_COMPONENTS: ComponentDefinition[] = [
   ...COMPONENT_DATABASE,
   ...EXTRA_LIBRARY_COMPONENTS,
-];
+].map(enrichWithCanonicalSpec);
 
 const BY_TYPE_MAP = new Map<string, ComponentDefinition>();
-for (const def of COMPONENT_DATABASE) {
-  BY_TYPE_MAP.set(def.type, def);
+for (const def of ALL_LIBRARY_COMPONENTS) {
+  if (!BY_TYPE_MAP.has(def.type)) {
+    BY_TYPE_MAP.set(def.type, def);
+  }
 }
 
 const BY_ID_MAP = new Map<string, ComponentDefinition>();
@@ -1801,9 +1830,99 @@ export function getComponentDefinition(typeOrId: string): ComponentDefinition | 
   return BY_ID_MAP.get(typeOrId) || BY_TYPE_MAP.get(typeOrId);
 }
 
-export function searchComponents(query: string, category: ComponentCategory | 'All' = 'All'): ComponentDefinition[] {
+export function getCanonicalSpecForUiType(uiType: string): ComponentSpec | undefined {
+  return CANONICAL_BY_SCHEMATIC_TYPE.get(uiType);
+}
+
+export function isSpiceVerifiedComponent(uiType: string): boolean {
+  return CANONICAL_BY_SCHEMATIC_TYPE.has(uiType);
+}
+
+export interface ComponentRatingWarning {
+  componentId: string;
+  componentLabel: string;
+  metric: 'voltage' | 'current' | 'power';
+  measured: number;
+  limit: number;
+  unit: string;
+  severity: 'warning' | 'exceeded';
+  message: string;
+}
+
+export function checkComponentRatings(
+  circuit: CircuitModel | null,
+  simulationResults: any,
+  safetyMargin = 0.8
+): ComponentRatingWarning[] {
+  if (!circuit || !simulationResults?.components) return [];
+  const warnings: ComponentRatingWarning[] = [];
+
+  for (const comp of circuit.components) {
+    if (comp.type === 'ground') continue;
+    const spec = getCanonicalSpecForUiType(comp.type);
+    const ratings = spec?.maxRatings;
+    const res = simulationResults.components[comp.id];
+    if (!ratings || !res) continue;
+
+    const vAbs = Math.abs(Number(res.voltageDrop ?? 0));
+    const iAbs = Math.abs(Number(res.current ?? 0));
+    const pAbs = Math.abs(Number(res.power ?? 0));
+    const label = comp.label || comp.id;
+
+    if (vAbs > ratings.maxVoltageV * safetyMargin) {
+      const exceeded = vAbs > ratings.maxVoltageV;
+      warnings.push({
+        componentId: comp.id,
+        componentLabel: label,
+        metric: 'voltage',
+        measured: vAbs,
+        limit: ratings.maxVoltageV,
+        unit: 'V',
+        severity: exceeded ? 'exceeded' : 'warning',
+        message: `${label} voltage (${vAbs.toFixed(2)}V) ${exceeded ? 'exceeds' : 'nears'} ${ratings.maxVoltageV}V rating.`,
+      });
+    }
+
+    if (iAbs > ratings.maxCurrentA * safetyMargin) {
+      const exceeded = iAbs > ratings.maxCurrentA;
+      warnings.push({
+        componentId: comp.id,
+        componentLabel: label,
+        metric: 'current',
+        measured: iAbs * 1000,
+        limit: ratings.maxCurrentA * 1000,
+        unit: 'mA',
+        severity: exceeded ? 'exceeded' : 'warning',
+        message: `${label} current (${(iAbs * 1000).toFixed(1)}mA) ${exceeded ? 'exceeds' : 'nears'} ${(ratings.maxCurrentA * 1000).toFixed(0)}mA rating.`,
+      });
+    }
+
+    if (pAbs > ratings.maxPowerW * safetyMargin) {
+      const exceeded = pAbs > ratings.maxPowerW;
+      warnings.push({
+        componentId: comp.id,
+        componentLabel: label,
+        metric: 'power',
+        measured: pAbs * 1000,
+        limit: ratings.maxPowerW * 1000,
+        unit: 'mW',
+        severity: exceeded ? 'exceeded' : 'warning',
+        message: `${label} dissipates ${(pAbs * 1000).toFixed(1)}mW, ${exceeded ? 'exceeding' : 'nearing'} ${(ratings.maxPowerW * 1000).toFixed(0)}mW rating.`,
+      });
+    }
+  }
+
+  return warnings;
+}
+
+export function searchComponents(
+  query: string,
+  category: ComponentCategory | 'All' = 'All',
+  verifiedOnly = false
+): ComponentDefinition[] {
   const q = query.trim().toLowerCase();
   return ALL_LIBRARY_COMPONENTS.filter((comp) => {
+    if (verifiedOnly && !comp.spiceVerified) return false;
     const matchesCategory = category === 'All' || comp.category === category;
     if (!matchesCategory) return false;
     if (!q) return true;

@@ -50,8 +50,9 @@ export interface LlmJsonResponse<T = unknown> {
 
 export function loadLlmConfig(overrides?: Partial<{ mockMode: boolean; timeoutMs: number; maxRetries: number }>): LlmConfig {
   const mockMode = overrides?.mockMode ?? process.env.LLM_MOCK_MODE === 'true';
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+  const rawKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = rawKey.replace(/^["']|["']$/g, '').trim();
+  const model = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim();
   const timeoutMs = overrides?.timeoutMs ?? Math.max(1000, Number(process.env.LLM_TIMEOUT_MS) || 25000);
   const maxRetries = overrides?.maxRetries ?? Math.max(0, Number(process.env.LLM_MAX_RETRIES) || 2);
 
@@ -432,6 +433,30 @@ function defaultMockPayload(prompt: string): unknown {
     };
   }
 
+  if (/\brlc\b|\bresonan/i.test(lower)) {
+    return {
+      name: 'Series RLC Resonant Circuit',
+      analysisType: 'ac',
+      frequencyHz: 1590,
+      components: [
+        { id: 'V1', type: 'ac_source', value: 5, unit: 'V', frequencyHz: 1590 },
+        { id: 'R1', type: 'resistor', value: 100, unit: 'ohm' },
+        { id: 'L1', type: 'inductor', value: 10, unit: 'mH' },
+        { id: 'C1', type: 'capacitor', value: 1, unit: 'uF' },
+        { id: 'GND', type: 'ground', value: 0, unit: 'V' },
+      ],
+      nets: [
+        { name: 'VIN', connections: ['V1.positive', 'R1.pin1'] },
+        { name: 'N1', connections: ['R1.pin2', 'L1.pin1'] },
+        { name: 'VOUT', connections: ['L1.pin2', 'C1.pin1'] },
+        { name: 'GND', connections: ['V1.negative', 'C1.pin2', 'GND.gnd'] },
+      ],
+      ground: 'GND',
+      formulas: ['f0 = 1 / (2 * pi * sqrt(L * C)) = 1 / (2 * pi * sqrt(10mH * 1uF)) = 1591.5 Hz'],
+      explanation: 'Series RLC circuit with R=100Ω, L=10mH, and C=1μF resonating near 1.59 kHz.',
+    };
+  }
+
   return {
     unsupported: true,
     reason: 'Unsupported circuit prompt: could not map request to a supported circuit family in the 25-part component library.',
@@ -495,70 +520,98 @@ export async function generateStructuredJson<T = unknown>(req: LlmJsonRequest): 
   }
 
   const ai = new GoogleGenAI({ apiKey: config.apiKey });
+  const candidateModels = Array.from(
+    new Set([config.model, 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'])
+  );
   let lastError: unknown;
 
-  for (let attempt = 1; attempt <= config.maxRetries + 1; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error(`LLM request timed out after ${config.timeoutMs}ms`)), config.timeoutMs);
+  for (const activeModel of candidateModels) {
+    let tryNextModel = false;
 
-    try {
-      const response = await ai.models.generateContent({
-        model: config.model,
-        contents: req.userPrompt,
-        config: {
-          systemInstruction: req.systemInstruction,
-          temperature: req.temperature ?? 0.1,
-          responseMimeType: 'application/json',
-          ...(req.jsonSchema ? { responseJsonSchema: req.jsonSchema } : {}),
-          abortSignal: controller.signal,
-        },
-      });
+    for (let attempt = 1; attempt <= config.maxRetries + 1; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(
+        () => controller.abort(new Error(`LLM request timed out after ${config.timeoutMs}ms`)),
+        config.timeoutMs
+      );
 
-      const rawText = (response.text || '').trim();
-      if (!rawText) {
-        throw new LlmRequestError('Gemini returned an empty response body.', { rawResponse: rawText });
-      }
-
-      let parsed: T;
       try {
-        parsed = JSON.parse(rawText) as T;
-      } catch (parseErr) {
-        console.error('[llm_client] JSON parse failure', { attempt, rawText });
-        throw new LlmRequestError('Gemini returned non-JSON output despite JSON schema mode.', {
-          rawResponse: rawText,
-          cause: parseErr,
+        const response = await ai.models.generateContent({
+          model: activeModel,
+          contents: req.userPrompt,
+          config: {
+            systemInstruction: req.systemInstruction,
+            temperature: req.temperature ?? 0.1,
+            responseMimeType: 'application/json',
+            ...(req.jsonSchema ? { responseJsonSchema: req.jsonSchema } : {}),
+            abortSignal: controller.signal,
+          },
         });
+
+        const rawText = (response.text || '').trim();
+        if (!rawText) {
+          throw new LlmRequestError('Gemini returned an empty response body.', { rawResponse: rawText });
+        }
+
+        let parsed: T;
+        try {
+          parsed = JSON.parse(rawText) as T;
+        } catch (parseErr) {
+          console.error('[llm_client] JSON parse failure', { attempt, model: activeModel, rawText });
+          throw new LlmRequestError('Gemini returned non-JSON output despite JSON schema mode.', {
+            rawResponse: rawText,
+            cause: parseErr,
+          });
+        }
+
+        const latencyMs = Date.now() - startedAt;
+        console.info('[llm_client] response (live)', {
+          model: activeModel,
+          attempt,
+          latencyMs,
+          rawPreview: rawText.slice(0, 400),
+        });
+
+        return {
+          data: parsed,
+          rawText,
+          model: activeModel,
+          mode: 'live',
+          latencyMs,
+          attempts: attempt,
+        };
+      } catch (err) {
+        lastError = err;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        console.error('[llm_client] attempt failed', {
+          model: activeModel,
+          attempt,
+          maxAttempts: config.maxRetries + 1,
+          error: errMsg,
+        });
+
+        if (/NOT_FOUND|no longer available|is not found/i.test(errMsg)) {
+          tryNextModel = true;
+          break;
+        }
+
+        if (attempt <= config.maxRetries && isRetryableError(err)) {
+          const backoffMs = 400 * 2 ** (attempt - 1);
+          await delay(backoffMs);
+          continue;
+        }
+
+        if (/503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|high demand/i.test(errMsg)) {
+          tryNextModel = true;
+        }
+        break;
+      } finally {
+        clearTimeout(timer);
       }
+    }
 
-      const latencyMs = Date.now() - startedAt;
-      console.info('[llm_client] response (live)', {
-        model: config.model,
-        attempt,
-        latencyMs,
-        rawPreview: rawText.slice(0, 400),
-      });
-
-      return {
-        data: parsed,
-        rawText,
-        model: config.model,
-        mode: 'live',
-        latencyMs,
-        attempts: attempt,
-      };
-    } catch (err) {
-      lastError = err;
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.error('[llm_client] attempt failed', { attempt, maxAttempts: config.maxRetries + 1, error: errMsg });
-
-      if (attempt <= config.maxRetries && isRetryableError(err)) {
-        const backoffMs = 400 * 2 ** (attempt - 1);
-        await delay(backoffMs);
-        continue;
-      }
+    if (!tryNextModel) {
       break;
-    } finally {
-      clearTimeout(timer);
     }
   }
 

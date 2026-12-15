@@ -2,6 +2,16 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import { CircuitNetlistSchema } from '../src/circuit/schema/circuitSchema';
+import { validateCircuitNetlist } from '../src/circuit/erc/validateNetlist';
+import { layoutNetlistToCircuitModel } from '../src/circuit/layout/autoLayout';
+import { simulateCircuit } from '../src/simulation/adapters/simulator';
+import {
+  exportBomCsv,
+  exportCircuitJson,
+  exportSchematicSvg,
+  exportSimulationCsv,
+  exportSpiceNetlist,
+} from '../src/simulation/export/exporters';
 import { formatCircuitError } from '../src/circuit/errors/circuitErrors';
 import { checkLlmHealth, LlmConfigError, LlmRequestError } from './llm_client';
 import { generateValidatedCircuit } from './generateCircuit';
@@ -13,14 +23,71 @@ import {
   sendPasswordResetOtp,
   verifyPasswordResetOtp,
 } from './authOtp';
+import {
+  closeDatabase,
+  deleteDbSession,
+  deleteProjectById,
+  getDbSession,
+  getDbStats,
+  getProjectById,
+  getProjectByShareSlug,
+  getProjectVersions,
+  listCatalogComponents,
+  listProjects,
+  loginDbUser,
+  registerDbUser,
+  saveProjectWithVersion,
+  updateProjectMeta,
+} from './db/database';
+import {
+  createRateLimiter,
+  requestIdMiddleware,
+  securityHeadersMiddleware,
+  validatePromptText,
+} from './middleware/security';
+import { fetchCircuitVerseProjects } from './integrations/circuitVerse';
 
 const app = express();
-app.use(cors());
+const allowedOrigins = process.env.CORS_ORIGIN
+  ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+  : null;
+
+app.disable('x-powered-by');
+app.use(securityHeadersMiddleware);
+app.use(requestIdMiddleware);
+app.use(
+  cors(
+    allowedOrigins && allowedOrigins.length > 0
+      ? { origin: allowedOrigins, credentials: true }
+      : undefined
+  )
+);
 app.use(express.json({ limit: '1mb' }));
 
-app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'circuitai-backend', timestamp: new Date().toISOString() });
-});
+const aiRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30, keyPrefix: 'ai' });
+const authRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 20, keyPrefix: 'auth' });
+
+function handleHealth(_req: express.Request, res: express.Response) {
+  let dbHealthy = true;
+  let dbStats: ReturnType<typeof getDbStats> | null = null;
+  try {
+    dbStats = getDbStats();
+  } catch {
+    dbHealthy = false;
+  }
+
+  res.status(dbHealthy ? 200 : 503).json({
+    ok: dbHealthy,
+    service: 'circuitai-backend',
+    uptimeSeconds: Math.round(process.uptime()),
+    llmConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    database: dbStats ? { ok: true, journalMode: dbStats.journalMode, counts: dbStats.counts } : { ok: false },
+    timestamp: new Date().toISOString(),
+  });
+}
+
+app.get('/api/health', handleHealth);
+app.get('/health', handleHealth);
 
 async function handleLlmHealth(_req: express.Request, res: express.Response) {
   try {
@@ -49,19 +116,20 @@ async function handleLlmHealth(_req: express.Request, res: express.Response) {
 app.get('/api/health/llm', handleLlmHealth);
 app.get('/health/llm', handleLlmHealth);
 
-app.post('/api/circuit/clarify', async (req, res) => {
+app.post('/api/circuit/clarify', aiRateLimiter, async (req, res) => {
   const startedAt = Date.now();
-  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+  const promptCheck = validatePromptText(req.body?.prompt, 'prompt');
   const mockMode = typeof req.body?.mockMode === 'boolean' ? req.body.mockMode : undefined;
 
-  if (!prompt) {
+  if (!promptCheck.ok) {
     res.status(400).json({
       ok: false,
-      error: 'Missing required "prompt" string in request body.',
-      structuredError: formatCircuitError('Missing required "prompt" string.', { code: 'VALIDATION_FAILED' }),
+      error: promptCheck.error,
+      structuredError: formatCircuitError(promptCheck.error, { code: 'VALIDATION_FAILED' }),
     });
     return;
   }
+  const prompt = promptCheck.value;
 
   try {
     const classification = await classifyCircuitPrompt(prompt, { mockMode });
@@ -93,9 +161,9 @@ app.post('/api/circuit/clarify', async (req, res) => {
   }
 });
 
-app.post('/api/circuit/generate', async (req, res) => {
+app.post('/api/circuit/generate', aiRateLimiter, async (req, res) => {
   const startedAt = Date.now();
-  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+  const promptCheck = validatePromptText(req.body?.prompt, 'prompt');
   const mockMode = typeof req.body?.mockMode === 'boolean' ? req.body.mockMode : undefined;
   const bypassCache = req.body?.bypassCache === true;
   const skipClarify = req.body?.skipClarify === true;
@@ -104,14 +172,15 @@ app.post('/api/circuit/generate', async (req, res) => {
       ? (req.body.answers as Record<string, string>)
       : undefined;
 
-  if (!prompt) {
+  if (!promptCheck.ok) {
     res.status(400).json({
       ok: false,
-      error: 'Missing required "prompt" string in request body.',
-      structuredError: formatCircuitError('Missing required "prompt" string.', { code: 'VALIDATION_FAILED' }),
+      error: promptCheck.error,
+      structuredError: formatCircuitError(promptCheck.error, { code: 'VALIDATION_FAILED' }),
     });
     return;
   }
+  const prompt = promptCheck.value;
 
   try {
     if (!skipClarify && !answers) {
@@ -187,19 +256,20 @@ app.post('/api/circuit/generate', async (req, res) => {
   }
 });
 
-app.post('/api/circuit/edit', async (req, res) => {
+app.post('/api/circuit/edit', aiRateLimiter, async (req, res) => {
   const startedAt = Date.now();
-  const instruction = typeof req.body?.instruction === 'string' ? req.body.instruction.trim() : '';
+  const instructionCheck = validatePromptText(req.body?.instruction, 'instruction');
   const mockMode = typeof req.body?.mockMode === 'boolean' ? req.body.mockMode : undefined;
 
-  if (!instruction) {
+  if (!instructionCheck.ok) {
     res.status(400).json({
       ok: false,
-      error: 'Missing required "instruction" string.',
-      structuredError: formatCircuitError('Missing required edit instruction.', { code: 'VALIDATION_FAILED' }),
+      error: instructionCheck.error,
+      structuredError: formatCircuitError(instructionCheck.error, { code: 'VALIDATION_FAILED' }),
     });
     return;
   }
+  const instruction = instructionCheck.value;
 
   const parsedNetlist = CircuitNetlistSchema.safeParse(req.body?.currentNetlist);
   if (!parsedNetlist.success) {
@@ -313,12 +383,333 @@ app.post('/api/auth/consume-reset-token', (req, res) => {
   res.json({ ok: true });
 });
 
+function extractBearerToken(req: express.Request): string {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7).trim();
+  }
+  return '';
+}
+
+app.get('/api/db/stats', (_req, res) => {
+  res.json({ ok: true, stats: getDbStats() });
+});
+
+app.get('/api/db/components', (req, res) => {
+  const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+  const components = listCatalogComponents(category);
+  res.json({ ok: true, count: components.length, components });
+});
+
+app.get('/api/integrations/circuitverse/projects', async (req, res) => {
+  const query = typeof req.query.q === 'string' ? req.query.q : '';
+  const pageRaw = Number(req.query.page);
+  const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.floor(pageRaw) : 1;
+  const result = await fetchCircuitVerseProjects(query, page);
+  if (!result.ok) {
+    res.status(502).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+app.post('/api/auth/register', authRateLimiter, (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name : '';
+  const email = typeof req.body?.email === 'string' ? req.body.email : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const result = registerDbUser({ name, email, password });
+  if (!result.ok) {
+    res.status(400).json({ ok: false, error: result.error });
+    return;
+  }
+  res.status(201).json({ ok: true, session: result.session, user: result.user });
+});
+
+app.post('/api/auth/login', authRateLimiter, (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const result = loginDbUser({ email, password });
+  if (!result.ok) {
+    res.status(401).json({ ok: false, error: result.error });
+    return;
+  }
+  res.json({ ok: true, session: result.session, user: result.user });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = extractBearerToken(req) || (typeof req.body?.token === 'string' ? req.body.token : '');
+  const deleted = token ? deleteDbSession(token) : false;
+  res.json({ ok: true, deleted });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const token = extractBearerToken(req);
+  const session = getDbSession(token);
+  if (!session) {
+    res.status(401).json({ ok: false, error: 'Invalid or expired session token.' });
+    return;
+  }
+  res.json({ ok: true, session });
+});
+
+app.get('/api/projects', (req, res) => {
+  const session = getDbSession(extractBearerToken(req));
+  const query = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const limitRaw = Number(req.query.limit);
+  const projects = listProjects({
+    userId: session?.userId,
+    query,
+    limit: Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 50,
+  });
+  res.json({ ok: true, projects });
+});
+
+app.get('/api/projects/share/:slug', (req, res) => {
+  const project = getProjectByShareSlug(req.params.slug);
+  if (!project) {
+    res.status(404).json({ ok: false, error: 'Shared project not found or not public.' });
+    return;
+  }
+  res.json({ ok: true, project, readOnly: true });
+});
+
+app.get('/api/projects/:id/versions', (req, res) => {
+  const project = getProjectById(req.params.id);
+  if (!project) {
+    res.status(404).json({ ok: false, error: 'Project not found.' });
+    return;
+  }
+  res.json({ ok: true, versions: getProjectVersions(req.params.id) });
+});
+
+app.get('/api/projects/:id', (req, res) => {
+  const project = getProjectById(req.params.id);
+  if (!project) {
+    res.status(404).json({ ok: false, error: 'Project not found.' });
+    return;
+  }
+  res.json({ ok: true, project });
+});
+
+app.post('/api/projects', (req, res) => {
+  const circuit = req.body?.circuit;
+  if (!circuit || typeof circuit !== 'object') {
+    res.status(400).json({ ok: false, error: 'Missing required "circuit" object.' });
+    return;
+  }
+  const session = getDbSession(extractBearerToken(req));
+  const project = saveProjectWithVersion({
+    id: typeof req.body?.id === 'string' ? req.body.id : circuit.id,
+    userId: session?.userId ?? null,
+    name: typeof req.body?.name === 'string' ? req.body.name : circuit.name || 'Untitled Circuit',
+    description: typeof req.body?.description === 'string' ? req.body.description : '',
+    versionLabel: typeof req.body?.versionLabel === 'string' ? req.body.versionLabel : undefined,
+    circuit,
+    simulationResults: req.body?.simulationResults ?? null,
+    calculations: Array.isArray(req.body?.calculations) ? req.body.calculations : [],
+    explanation: typeof req.body?.explanation === 'string' ? req.body.explanation : '',
+    isPublic: typeof req.body?.isPublic === 'boolean' ? req.body.isPublic : undefined,
+  });
+  res.status(201).json({ ok: true, project });
+});
+
+app.patch('/api/projects/:id', (req, res) => {
+  const updated = updateProjectMeta(req.params.id, {
+    name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+    description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+    isPublic: typeof req.body?.isPublic === 'boolean' ? req.body.isPublic : undefined,
+  });
+  if (!updated) {
+    res.status(404).json({ ok: false, error: 'Project not found.' });
+    return;
+  }
+  res.json({ ok: true, project: updated });
+});
+
+app.delete('/api/projects/:id', (req, res) => {
+  const deleted = deleteProjectById(req.params.id);
+  if (!deleted) {
+    res.status(404).json({ ok: false, error: 'Project not found.' });
+    return;
+  }
+  res.json({ ok: true, deleted: true });
+});
+
+app.post('/api/circuit/validate', (req, res) => {
+  const parsed = CircuitNetlistSchema.safeParse(req.body?.netlist ?? req.body);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+    res.status(400).json({
+      ok: false,
+      valid: false,
+      errors: details,
+      structuredError: formatCircuitError('Schema validation failed.', { code: 'VALIDATION_FAILED', details }),
+    });
+    return;
+  }
+
+  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt : undefined;
+  const erc = validateCircuitNetlist(parsed.data, { prompt });
+  res.status(erc.valid ? 200 : 422).json({
+    ok: erc.valid,
+    valid: erc.valid,
+    errors: erc.errors,
+    netlist: parsed.data,
+  });
+});
+
+app.post('/api/circuit/simulate', (req, res) => {
+  let circuitModel = req.body?.circuit;
+  if (!circuitModel && req.body?.netlist) {
+    const parsed = CircuitNetlistSchema.safeParse(req.body.netlist);
+    if (!parsed.success) {
+      const details = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+      res.status(400).json({
+        ok: false,
+        error: 'Invalid netlist provided for simulation.',
+        structuredError: formatCircuitError('Invalid netlist provided for simulation.', {
+          code: 'VALIDATION_FAILED',
+          details,
+        }),
+      });
+      return;
+    }
+    const erc = validateCircuitNetlist(parsed.data);
+    if (!erc.valid) {
+      res.status(422).json({
+        ok: false,
+        error: erc.errors.map((e) => e.message).join(' | '),
+        issues: erc.errors,
+        structuredError: formatCircuitError('Circuit failed ERC before simulation.', {
+          code: 'VALIDATION_FAILED',
+          details: erc.errors.map((e) => e.message),
+        }),
+      });
+      return;
+    }
+    circuitModel = layoutNetlistToCircuitModel(parsed.data);
+  }
+
+  if (!circuitModel || !Array.isArray(circuitModel.components)) {
+    res.status(400).json({
+      ok: false,
+      error: 'Provide either a valid "netlist" or "circuit" object to simulate.',
+    });
+    return;
+  }
+
+  const sim = simulateCircuit(circuitModel);
+  if (!sim || sim.status === 'Error') {
+    res.status(422).json({
+      ok: false,
+      error: sim?.error || 'Simulation failed.',
+      structuredError: formatCircuitError(sim?.error || 'Simulation failed.', { code: 'SIMULATION_FAILED' }),
+    });
+    return;
+  }
+
+  res.json({ ok: true, circuit: circuitModel, simulation: sim });
+});
+
+app.post('/api/export/:format', (req, res) => {
+  const format = String(req.params.format || '').toLowerCase();
+  let circuit = req.body?.circuit;
+  if (!circuit && req.body?.netlist) {
+    const parsed = CircuitNetlistSchema.safeParse(req.body.netlist);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: 'Invalid netlist provided for export.' });
+      return;
+    }
+    circuit = layoutNetlistToCircuitModel(parsed.data);
+  }
+
+  if (!circuit || !Array.isArray(circuit.components)) {
+    res.status(400).json({ ok: false, error: 'Missing "circuit" or "netlist" in request body.' });
+    return;
+  }
+
+  const baseName = String(circuit.name || 'circuit')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-');
+
+  if (format === 'spice' || format === 'cir') {
+    const content = exportSpiceNetlist(circuit);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}.cir"`);
+    res.send(content);
+    return;
+  }
+  if (format === 'json') {
+    const content = exportCircuitJson(circuit);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}.json"`);
+    res.send(content);
+    return;
+  }
+  if (format === 'svg') {
+    const content = exportSchematicSvg(circuit);
+    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}.svg"`);
+    res.send(content);
+    return;
+  }
+  if (format === 'bom') {
+    const content = exportBomCsv(circuit);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}-bom.csv"`);
+    res.send(content);
+    return;
+  }
+  if (format === 'csv') {
+    const sim = req.body?.simulationResults ?? simulateCircuit(circuit);
+    const content = exportSimulationCsv(circuit, sim);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${baseName}-simulation.csv"`);
+    res.send(content);
+    return;
+  }
+
+  res.status(400).json({
+    ok: false,
+    error: `Unsupported export format "${format}". Supported: spice, json, svg, bom, csv.`,
+  });
+});
+
+// Global error handler: ensures malformed JSON bodies and unexpected errors return structured JSON
+app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  if (err instanceof SyntaxError && 'body' in err) {
+    res.status(400).json({
+      ok: false,
+      error: 'Malformed JSON in request body.',
+      requestId: res.locals.requestId,
+    });
+    return;
+  }
+  const message = err instanceof Error ? err.message : 'Internal server error';
+  console.error('[circuitai-backend] unhandled error:', message);
+  res.status(500).json({
+    ok: false,
+    error: message,
+    requestId: res.locals.requestId,
+  });
+});
+
 const PORT = Number(process.env.PORT) || 3001;
 
 if (process.env.NODE_ENV !== 'test') {
-  app.listen(PORT, () => {
+  const server = app.listen(PORT, () => {
     console.info(`[circuitai-backend] listening on http://localhost:${PORT}`);
   });
+
+  const shutdown = (signal: string) => {
+    console.info(`[circuitai-backend] received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      closeDatabase();
+      process.exit(0);
+    });
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 export { app };

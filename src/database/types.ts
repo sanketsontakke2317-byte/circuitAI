@@ -1,4 +1,5 @@
 import type { CircuitComponent, CircuitConnection, CircuitModel } from '../circuit/model/CircuitModel';
+import type { SupportedComponentType } from '../circuit/schema/componentLibrary';
 
 export type ComponentCategory = 'Basic' | 'Passive' | 'Active' | 'IC';
 
@@ -87,6 +88,14 @@ export interface ComponentDefinition {
   commonValues?: Array<{ label: string; value: number | string }>;
   simulationModel: ComponentSimulationModel;
   description: string;
+  canonicalType?: SupportedComponentType;
+  spiceVerified?: boolean;
+  maxRatings?: {
+    maxVoltageV: number;
+    maxCurrentA: number;
+    maxPowerW: number;
+  } | null;
+  polarityRule?: string | null;
 }
 
 export interface CircuitTemplate {

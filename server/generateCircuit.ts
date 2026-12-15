@@ -117,6 +117,7 @@ export async function generateValidatedCircuit(
         ok: false,
         error: errMsg,
         structuredError: formatCircuitError(errMsg, {
+          code: !raw ? 'LLM_UNAVAILABLE' : undefined,
           details: lastIssues.map((i) => i.message),
         }),
         issues: lastIssues,

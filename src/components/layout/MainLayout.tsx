@@ -1,5 +1,5 @@
 import React, { Suspense, useState } from 'react';
-import { Plus, Pencil, CheckCircle2, Play, Trash2, Check, Layers, Box, Cpu, Undo2, Redo2 } from 'lucide-react';
+import { Plus, Pencil, CheckCircle2, Play, Trash2, Check, Layers, Box, Cpu, Undo2, Redo2, Maximize2, Minimize2 } from 'lucide-react';
 import Header from './Header';
 import Sidebar from './Sidebar';
 import PropertiesPanel from './PropertiesPanel';
@@ -41,6 +41,7 @@ const MainLayout: React.FC = () => {
   } = useAppContext();
 
   const [viewMode, setViewMode] = useState<WorkspaceView>('schematic');
+  const [canvasExpanded, setCanvasExpanded] = useState(false);
   const [isEditingName, setIsEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
 
@@ -112,10 +113,10 @@ const MainLayout: React.FC = () => {
     <div className="flex flex-col h-screen w-full overflow-hidden bg-slate-100/70">
       <Header />
       <div className="flex flex-1 overflow-hidden">
-        <Sidebar />
+        {!canvasExpanded && <Sidebar />}
         <div className="flex flex-col flex-1 min-w-0">
-          <div className="flex-1 relative overflow-hidden bg-white m-3 mb-2 rounded-xl shadow-sm border border-slate-200 flex flex-col">
-            <div className="h-14 border-b border-slate-100 flex items-center justify-between px-4 bg-white shrink-0 gap-3">
+          <div className={`flex-1 relative overflow-hidden bg-white ${canvasExpanded ? 'm-1.5' : 'm-2 mb-1.5'} rounded-xl shadow-sm border border-slate-200 flex flex-col`}>
+            <div className="h-12 border-b border-slate-100 flex items-center justify-between px-4 bg-white shrink-0 gap-3">
               <div className="flex items-center space-x-2.5 min-w-0">
                 <button
                   type="button"
@@ -240,6 +241,14 @@ const MainLayout: React.FC = () => {
                   <Play className="w-3 h-3 mr-1.5 fill-current" />
                   {isSimulating ? 'Simulating...' : 'Simulate'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setCanvasExpanded((prev) => !prev)}
+                  title={canvasExpanded ? 'Restore side panels' : 'Maximize schematic window'}
+                  className="p-1.5 border border-slate-200 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-50 transition-colors"
+                >
+                  {canvasExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                </button>
               </div>
             </div>
 
@@ -259,9 +268,9 @@ const MainLayout: React.FC = () => {
               )}
             </div>
           </div>
-          <SimulationPanel />
+          {!canvasExpanded && <SimulationPanel />}
         </div>
-        <PropertiesPanel />
+        {!canvasExpanded && <PropertiesPanel />}
       </div>
 
       {/* Live Workflow Progress Footer */}

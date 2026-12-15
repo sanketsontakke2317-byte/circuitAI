@@ -31,8 +31,7 @@ import { useAppContext } from '../../context/AppContext';
 import { getComponentDefinition } from '../../database/componentsDb';
 import { getTemplateById } from '../../database/circuitTemplates';
 import { instantiateTemplate } from '../../services/circuitSynthesizer';
-import { SchematicNodeTypes } from './ComponentNodes';
-import { SchematicEdgeTypes } from './OrthogonalWireEdge';
+import { SchematicNodeTypes, SchematicEdgeTypes } from './schematicTypes';
 
 const STARTER_TEMPLATE_IDS = [
   'basic-voltage-divider',
@@ -153,6 +152,18 @@ const SchematicEditorInner = () => {
       setEdges([]);
     }
   }, [circuit, setNodes, setEdges, validationErrors, selectedComponent]);
+
+  // Auto-center & zoom schematic whenever a new circuit ID is loaded or generated
+  const lastFittedCircuitIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!reactFlowInstance || !circuit?.id || circuit.components.length === 0) return;
+    if (lastFittedCircuitIdRef.current === circuit.id) return;
+    lastFittedCircuitIdRef.current = circuit.id;
+    const t = window.setTimeout(() => {
+      reactFlowInstance.fitView({ padding: 0.25, duration: 220 });
+    }, 40);
+    return () => window.clearTimeout(t);
+  }, [reactFlowInstance, circuit?.id, circuit?.components.length]);
 
   const placeComponentAt = useCallback(
     (typeOrId: string, clientX: number, clientY: number) => {
@@ -493,11 +504,11 @@ const SchematicEditorInner = () => {
               maxZoom={3}
               defaultViewport={{ x: 0, y: 0, zoom: 1 }}
             >
-              <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} color="#cbd5e1" />
+              <Background variant={BackgroundVariant.Lines} gap={24} lineWidth={0.6} color="#e2e8f0" />
               <Controls
                 position="bottom-left"
                 showInteractive={false}
-                className="bg-white border border-slate-200 shadow-sm rounded-lg overflow-hidden"
+                className="bg-white/95 backdrop-blur-sm border border-slate-200 shadow-md rounded-xl overflow-hidden"
               />
             </ReactFlow>
           </div>
@@ -520,20 +531,20 @@ const SchematicEditorInner = () => {
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
             </button>
-            <div className="w-11 h-11 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center mx-auto mb-3">
-              <Sparkles className="w-5 h-5 text-blue-600" />
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 shadow-md shadow-blue-500/20 flex items-center justify-center mx-auto mb-3.5">
+              <Sparkles className="w-5 h-5 text-white" />
             </div>
-            <h3 className="text-sm font-bold text-slate-900">Start Building Your Circuit</h3>
+            <h3 className="text-base font-bold text-slate-900 tracking-tight">Start Building Your Circuit</h3>
             <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              Ask the AI bar above, drag components from the left library, or launch a starter circuit below:
+              Describe any circuit in the AI bar above, drag parts from the left palette, or launch a verified starter:
             </p>
-            <div className="flex flex-wrap justify-center gap-1.5 mt-4">
+            <div className="flex flex-wrap justify-center gap-2 mt-4">
               {starterTemplates.map((tpl) => (
                 <button
                   key={tpl.id}
                   type="button"
                   onClick={() => loadValidateAndSimulate(instantiateTemplate(tpl, EMPTY_PARAMS))}
-                  className="px-3 py-1.5 text-[11px] font-semibold bg-slate-50 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 hover:border-blue-300 rounded-full transition-colors"
+                  className="px-3 py-1.5 text-[11px] font-semibold bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 border border-slate-200 hover:border-indigo-300 rounded-full shadow-2xs transition-all"
                 >
                   {tpl.name}
                 </button>

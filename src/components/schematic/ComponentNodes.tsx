@@ -42,28 +42,32 @@ const nodeShellClass = (data: any) =>
   }`;
 
 const HorizontalNode = ({ data, children, width, height }: any) => (
-  <div className={`flex flex-col items-center p-1 ${nodeShellClass(data)}`}>
-    <div className="text-[10px] font-bold text-slate-800 mb-0.5 whitespace-nowrap">{data.label}</div>
-    {data.value && <div className="text-[9px] text-slate-500 mb-0.5 whitespace-nowrap font-mono">{data.value}</div>}
-    <div className="relative flex items-center justify-center" style={{ width, height }}>
-      <PinHandles id="left" position={Position.Left} hasError={data.hasError} />
-      <div className={data.hasError ? 'text-red-500' : ''}>{children}</div>
-      <PinHandles id="right" position={Position.Right} hasError={data.hasError} />
+  <div
+    style={{ width, height }}
+    className={`relative flex items-center justify-center overflow-visible ${nodeShellClass(data)}`}
+  >
+    <div className="pointer-events-none absolute -top-5 left-1/2 -translate-x-1/2 flex items-center gap-1 whitespace-nowrap rounded bg-white/90 px-1.5 py-0.5 shadow-sm ring-1 ring-slate-200/80">
+      <span className="text-[10px] font-bold text-slate-800">{data.label}</span>
+      {data.value && <span className="text-[9px] text-blue-600 font-mono font-semibold">{data.value}</span>}
     </div>
+    <PinHandles id="left" position={Position.Left} hasError={data.hasError} />
+    <div className={data.hasError ? 'text-red-500' : ''}>{children}</div>
+    <PinHandles id="right" position={Position.Right} hasError={data.hasError} />
   </div>
 );
 
 const VerticalNode = ({ data, children, width, height }: any) => (
-  <div className={`flex flex-row items-center justify-center p-1 ${nodeShellClass(data)}`}>
-    <div className="flex flex-col items-end mr-2">
-      <div className="text-[10px] font-bold text-slate-800 whitespace-nowrap">{data.label}</div>
-      {data.value && <div className="text-[9px] text-slate-500 whitespace-nowrap font-mono">{data.value}</div>}
+  <div
+    style={{ width, height }}
+    className={`relative flex items-center justify-center overflow-visible ${nodeShellClass(data)}`}
+  >
+    <div className="pointer-events-none absolute right-full mr-2 top-1/2 -translate-y-1/2 flex flex-col items-end whitespace-nowrap rounded bg-white/90 px-1.5 py-0.5 shadow-sm ring-1 ring-slate-200/80">
+      <span className="text-[10px] font-bold text-slate-800">{data.label}</span>
+      {data.value && <span className="text-[9px] text-blue-600 font-mono font-semibold">{data.value}</span>}
     </div>
-    <div className="relative flex flex-col items-center justify-center" style={{ width, height }}>
-      <PinHandles id="top" position={Position.Top} hasError={data.hasError} />
-      <div className={data.hasError ? 'text-red-500' : ''}>{children}</div>
-      <PinHandles id="bottom" position={Position.Bottom} hasError={data.hasError} />
-    </div>
+    <PinHandles id="top" position={Position.Top} hasError={data.hasError} />
+    <div className={data.hasError ? 'text-red-500' : ''}>{children}</div>
+    <PinHandles id="bottom" position={Position.Bottom} hasError={data.hasError} />
   </div>
 );
 
@@ -580,68 +584,65 @@ const OscilloscopeNode = ({ data }: any) => (
 );
 
 const GroundNode = ({ data }: any) => (
-  <div className={`relative flex flex-col items-center justify-center w-10 h-10 ${nodeShellClass(data)}`}>
+  <div className={`relative flex items-center justify-center w-6 h-6 overflow-visible ${nodeShellClass(data)}`}>
     <PinHandles id="top" position={Position.Top} hasError={data?.hasError} />
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-      <path d="M12 0V10" stroke="#0f172a" strokeWidth="1.5" />
-      <path d="M4 10H20" stroke="#0f172a" strokeWidth="1.5" />
-      <path d="M8 14H16" stroke="#0f172a" strokeWidth="1.5" />
-      <path d="M11 18H13" stroke="#0f172a" strokeWidth="1.5" />
+      <path d="M12 0V10" stroke="#0f172a" strokeWidth="1.6" />
+      <path d="M4 10H20" stroke="#0f172a" strokeWidth="1.6" />
+      <path d="M8 14H16" stroke="#0f172a" strokeWidth="1.6" />
+      <path d="M11 18H13" stroke="#0f172a" strokeWidth="1.6" />
     </svg>
   </div>
 );
 
-export const SchematicNodeTypes = {
-  resistor: ResistorNode,
-  resistorVertical: ResistorVerticalNode,
-  potentiometer: PotentiometerNode,
-  dcSource: DCSourceNode,
-  battery: BatteryNode,
-  acSource: ACSourceNode,
-  currentSource: CurrentSourceNode,
-  pulseSource: PulseSourceNode,
-  capacitor: CapacitorNode,
-  electrolyticCapacitor: PolarizedCapacitorNode,
-  inductor: InductorNode,
-  transformer: TransformerNode,
-  crystal: CrystalNode,
-  ldr: LdrNode,
-  thermistor: ThermistorNode,
-  fuse: FuseNode,
-  diode: DiodeNode,
-  rectifierDiode: DiodeNode,
-  led: LedNode,
-  zener: ZenerNode,
-  schottky: SchottkyNode,
-  photodiode: PhotodiodeNode,
-  varactor: VaractorNode,
-  bridgeRectifier: BridgeRectifierNode,
-  npn: NpnNode,
-  pnp: PnpNode,
-  nmos: (props: any) => <MosfetNode {...props} isPmos={false} />,
-  pmos: (props: any) => <MosfetNode {...props} isPmos={true} />,
-  jfet: (props: any) => <MosfetNode {...props} isPmos={false} />,
-  opamp: OpAmpNode,
-  comparator: OpAmpNode,
-  timer555: Timer555Node,
-  regulator7805: (props: any) => <RegulatorNode {...props} chipLabel="7805" />,
-  regulator7812: (props: any) => <RegulatorNode {...props} chipLabel="7812" />,
-  lm317: (props: any) => <RegulatorNode {...props} chipLabel="LM317" />,
-  andGate: (props: any) => <LogicGateNode {...props} gate="AND" />,
-  orGate: (props: any) => <LogicGateNode {...props} gate="OR" />,
-  notGate: (props: any) => <LogicGateNode {...props} gate="NOT" />,
-  nandGate: (props: any) => <LogicGateNode {...props} gate="NAND" />,
-  norGate: (props: any) => <LogicGateNode {...props} gate="NOR" />,
-  xorGate: (props: any) => <LogicGateNode {...props} gate="XOR" />,
-  switchSpst: SwitchSpstNode,
-  pushButton: SwitchSpstNode,
-  switchSpdt: SwitchSpdtNode,
-  relay: RelayNode,
-  lamp: (props: any) => <CircleLoadNode {...props} symbol="⊗" />,
-  buzzer: (props: any) => <CircleLoadNode {...props} symbol="BZ" />,
-  motor: (props: any) => <CircleLoadNode {...props} symbol="M" />,
-  voltmeter: VoltmeterNode,
-  ammeter: AmmeterNode,
-  oscilloscope: OscilloscopeNode,
-  ground: GroundNode,
+export const NmosNode = (props: any) => <MosfetNode {...props} isPmos={false} />;
+export const PmosNode = (props: any) => <MosfetNode {...props} isPmos={true} />;
+export const Regulator7805Node = (props: any) => <RegulatorNode {...props} chipLabel="7805" />;
+export const Regulator7812Node = (props: any) => <RegulatorNode {...props} chipLabel="7812" />;
+export const Lm317Node = (props: any) => <RegulatorNode {...props} chipLabel="LM317" />;
+export const AndGateNode = (props: any) => <LogicGateNode {...props} gate="AND" />;
+export const OrGateNode = (props: any) => <LogicGateNode {...props} gate="OR" />;
+export const NotGateNode = (props: any) => <LogicGateNode {...props} gate="NOT" />;
+export const NandGateNode = (props: any) => <LogicGateNode {...props} gate="NAND" />;
+export const NorGateNode = (props: any) => <LogicGateNode {...props} gate="NOR" />;
+export const XorGateNode = (props: any) => <LogicGateNode {...props} gate="XOR" />;
+export const LampNode = (props: any) => <CircleLoadNode {...props} symbol="⊗" />;
+export const BuzzerNode = (props: any) => <CircleLoadNode {...props} symbol="BZ" />;
+export const MotorNode = (props: any) => <CircleLoadNode {...props} symbol="M" />;
+
+export {
+  ResistorNode,
+  ResistorVerticalNode,
+  PotentiometerNode,
+  DCSourceNode,
+  BatteryNode,
+  ACSourceNode,
+  CurrentSourceNode,
+  PulseSourceNode,
+  CapacitorNode,
+  PolarizedCapacitorNode,
+  InductorNode,
+  TransformerNode,
+  CrystalNode,
+  LdrNode,
+  ThermistorNode,
+  FuseNode,
+  DiodeNode,
+  LedNode,
+  ZenerNode,
+  SchottkyNode,
+  PhotodiodeNode,
+  VaractorNode,
+  BridgeRectifierNode,
+  NpnNode,
+  PnpNode,
+  OpAmpNode,
+  Timer555Node,
+  SwitchSpstNode,
+  SwitchSpdtNode,
+  RelayNode,
+  VoltmeterNode,
+  AmmeterNode,
+  OscilloscopeNode,
+  GroundNode,
 };

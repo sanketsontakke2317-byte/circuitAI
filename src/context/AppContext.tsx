@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { CircuitModel } from '../circuit/model/CircuitModel';
 import { validateCircuitNetlist } from '../circuit/erc/validateNetlist';
 import { initializeCircuitDatabase, saveCircuitRecord } from '../database/circuitDatabase';
@@ -56,7 +56,7 @@ interface AppState {
 const AppContext = createContext<AppState | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [circuit, setCircuit] = useState<CircuitModel | null>(null);
+  const [circuit, setCircuitState] = useState<CircuitModel | null>(null);
   const [simulationResults, setSimulationResults] = useState<any | null>(null);
   const [isSimulating, setIsSimulating] = useState(false);
   const [selectedComponent, setSelectedComponent] = useState<string | null>(null);
@@ -68,26 +68,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [versions, setVersions] = useState<CircuitVersionEntry[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
 
-  const skipAutoResetRef = useRef(false);
-
   useEffect(() => {
     void initializeCircuitDatabase();
   }, []);
 
-  // Clear stale errors/results when user manually edits the electrical schematic
-  useEffect(() => {
-    if (skipAutoResetRef.current) {
-      skipAutoResetRef.current = false;
-      return;
-    }
+  const setCircuit = (nextCircuit: CircuitModel | null) => {
+    setCircuitState(nextCircuit);
     setValidationErrors([]);
     setSimulationResults(null);
-    if (circuit) {
-      setHasUnsavedChanges(true);
-    } else {
-      setHasUnsavedChanges(false);
-    }
-  }, [circuit]);
+    setHasUnsavedChanges(Boolean(nextCircuit));
+  };
 
   const markSaved = (isoTimestamp?: string) => {
     setLastSavedAt(isoTimestamp || new Date().toISOString());
@@ -96,9 +86,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const updateCircuitPositions = (id: string, position: { x: number; y: number }) => {
     if (!circuit) return;
-    skipAutoResetRef.current = true;
     setHasUnsavedChanges(true);
-    setCircuit({
+    setCircuitState({
       ...circuit,
       components: circuit.components.map((c) => (c.id === id ? { ...c, position } : c)),
     });
@@ -107,9 +96,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const renameCircuit = (name: string) => {
     const trimmed = name.trim();
     if (!trimmed || !circuit) return;
-    skipAutoResetRef.current = true;
     setHasUnsavedChanges(true);
-    setCircuit({ ...circuit, name: trimmed });
+    setCircuitState({ ...circuit, name: trimmed });
   };
 
   const validateCircuit = (
@@ -196,10 +184,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     newCircuit: CircuitModel,
     options?: { versionLabel?: string; skipHistory?: boolean }
   ) => {
-    skipAutoResetRef.current = true;
     setSelectedComponent(null);
     setPendingComponent(null);
-    setCircuit(newCircuit);
+    setCircuitState(newCircuit);
     setIsSimulating(true);
 
     if (!options?.skipHistory) {

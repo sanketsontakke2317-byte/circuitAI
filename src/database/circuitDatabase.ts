@@ -9,6 +9,18 @@ const STORE_COMPONENTS = 'components';
 const STORE_TEMPLATES = 'templates';
 const STORE_SAVED_CIRCUITS = 'savedCircuits';
 const LS_SAVED_KEY = 'circuitai_saved_circuits_v1';
+const LS_SESSION_KEY = 'circuitai_session_v1';
+
+function getAuthHeader(): Record<string, string> {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(LS_SESSION_KEY) : null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed?.token ? { Authorization: `Bearer ${parsed.token}` } : {};
+  } catch {
+    return {};
+  }
+}
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 let seeded = false;
@@ -124,11 +136,59 @@ export async function saveCircuitRecord(
     }
   }
 
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      await fetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify({
+          id: record.id,
+          name: record.name,
+          circuit: record.circuit,
+          simulationResults: record.simulationResults,
+          calculations: record.calculations,
+          explanation: record.explanation,
+        }),
+      });
+    } catch {
+      // Offline/local mode: IndexedDB + localStorage already persisted
+    }
+  }
+
   return record;
 }
 
 export async function getSavedCircuitRecords(): Promise<SavedCircuitRecord[]> {
   await initializeCircuitDatabase();
+
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      const resp = await fetch('/api/projects', { headers: getAuthHeader() });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data?.ok && Array.isArray(data.projects) && data.projects.length > 0) {
+          const mapped: SavedCircuitRecord[] = data.projects
+            .filter((p: any) => p?.latestVersion?.circuit)
+            .map((p: any) => ({
+              id: p.id,
+              name: p.name,
+              circuit: p.latestVersion.circuit,
+              simulationResults: p.latestSimulation?.results ?? null,
+              calculations: p.latestSimulation?.calculations ?? [],
+              explanation: p.latestSimulation?.explanation || p.latestVersion.circuit.explanation || '',
+              savedAt: p.updatedAt,
+            }));
+          if (mapped.length > 0) {
+            writeLocalSavedCircuits(mapped.slice(0, 100));
+            return mapped;
+          }
+        }
+      }
+    } catch {
+      // Fallback to IndexedDB / localStorage below
+    }
+  }
+
   const db = await openDatabase();
   if (db) {
     try {
@@ -163,6 +223,17 @@ export async function deleteSavedCircuitRecord(id: string): Promise<void> {
       });
     } catch {
       // Ignore
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof fetch === 'function') {
+    try {
+      await fetch(`/api/projects/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeader(),
+      });
+    } catch {
+      // Offline fallback already removed locally
     }
   }
 }

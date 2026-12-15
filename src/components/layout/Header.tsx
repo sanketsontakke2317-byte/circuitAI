@@ -18,10 +18,13 @@ import {
   LogOut,
 } from 'lucide-react';
 import type { StructuredCircuitError } from '../../circuit/errors/circuitErrors';
+import { layoutNetlistWithElk } from '../../circuit/layout/autoLayout';
+import type { CircuitNetlist } from '../../circuit/schema/circuitSchema';
 import { useAppContext } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { deleteSavedCircuitRecord, getSavedCircuitRecords, saveCircuitRecord } from '../../database/circuitDatabase';
 import { CIRCUIT_TEMPLATES } from '../../database/circuitTemplates';
+import sampleCircuits500 from '../../database/sampleCircuits500.json';
 import type { SavedCircuitRecord } from '../../database/types';
 import {
   editCircuitPrompt,
@@ -31,6 +34,7 @@ import {
   type RequestLogRecord,
 } from '../../services/aiService';
 import { instantiateTemplate } from '../../services/circuitSynthesizer';
+import { netlistToSpice } from '../../simulation/spice/netlistExport';
 import {
   exportBomCsv,
   exportCircuitJson,
@@ -39,6 +43,7 @@ import {
   exportSpiceNetlist,
 } from '../../simulation/export/exporters';
 import { svgToPngBlob, triggerFileDownload } from '../../simulation/export/browserExport';
+import CircuitVerseModal from '../integrations/CircuitVerseModal';
 
 const QUICK_PROMPTS = [
   'Design an LED circuit with a 9V battery',
@@ -78,9 +83,11 @@ const Header: React.FC = () => {
   const [logsLoading, setLogsLoading] = useState(false);
   const [saveNotice, setSaveNotice] = useState(false);
   const [showLoadModal, setShowLoadModal] = useState(false);
+  const [showCircuitVerse, setShowCircuitVerse] = useState(false);
   const [savedRecords, setSavedRecords] = useState<SavedCircuitRecord[]>([]);
-  const [loadTab, setLoadTab] = useState<'templates' | 'saved'>('templates');
+  const [loadTab, setLoadTab] = useState<'templates' | 'samples500' | 'saved'>('templates');
   const [templateFilter, setTemplateFilter] = useState('');
+  const [sampleCategoryFilter, setSampleCategoryFilter] = useState<string>('All');
   const [categoryFilter, setCategoryFilter] = useState<'All' | 'Basic' | 'Intermediate' | 'Advanced'>('All');
 
   const saveTimerRef = useRef<number | null>(null);
@@ -91,6 +98,7 @@ const Header: React.FC = () => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowLoadModal(false);
+        setShowCircuitVerse(false);
         setShowLogsModal(false);
         setShowExportMenu(false);
         setClarificationState(null);
@@ -286,20 +294,41 @@ const Header: React.FC = () => {
     });
   }, [templateFilter, categoryFilter]);
 
+  const sampleCategories = useMemo(
+    () => ['All', ...Array.from(new Set(sampleCircuits500.map((s) => s.category)))],
+    []
+  );
+
+  const filteredSamples500 = useMemo(() => {
+    const q = templateFilter.trim().toLowerCase();
+    return sampleCircuits500
+      .filter((s) => {
+        const matchesCat = sampleCategoryFilter === 'All' || s.category === sampleCategoryFilter;
+        if (!matchesCat) return false;
+        if (!q) return true;
+        return (
+          s.title.toLowerCase().includes(q) ||
+          s.category.toLowerCase().includes(q) ||
+          s.prompt.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 80);
+  }, [templateFilter, sampleCategoryFilter]);
+
   return (
     <>
-      <header className="h-14 bg-white border-b border-slate-200 flex items-center justify-between px-5 shrink-0 z-30">
-        <div className="flex items-center space-x-2.5 min-w-[200px]">
+      <header className="h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/80 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex items-center justify-between gap-3 px-4 shrink-0 z-30">
+        <div className="flex items-center space-x-2.5 shrink-0">
           <div className="w-8 h-8 bg-gradient-to-br from-blue-600 to-indigo-600 rounded-lg flex items-center justify-center shadow-sm">
             <Cpu className="text-white w-4 h-4" />
           </div>
-          <div>
+          <div className="hidden sm:block">
             <h1 className="text-sm font-bold text-slate-900 leading-tight tracking-tight">CircuitAI</h1>
-            <p className="text-[10px] text-slate-400 font-medium">Design • Simulate • Understand</p>
+            <p className="hidden lg:block text-[10px] text-slate-400 font-medium">Design • Simulate • Understand</p>
           </div>
         </div>
 
-        <div className="flex-1 flex justify-center max-w-2xl px-4 relative items-center gap-2">
+        <div className="flex-1 flex justify-center max-w-xl min-w-[200px] relative items-center gap-2">
           {circuit?.netlist && (
             <div className="hidden sm:flex bg-slate-100 p-0.5 rounded-full border border-slate-200 shrink-0 text-[10px] font-semibold">
               <button
@@ -334,14 +363,14 @@ const Header: React.FC = () => {
                   ? 'Edit current circuit... (e.g., change R1 to 1k, replace LED with green LED)'
                   : 'Ask AI to build a circuit... (e.g., LED with 9V battery, 12V to 5V divider)'
               }
-              className="w-full pl-10 pr-20 py-1.5 bg-slate-50 border border-slate-200 rounded-full text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400 transition-all text-slate-800 placeholder-slate-400"
+              className="w-full pl-10 pr-20 py-2 bg-slate-50/90 border border-slate-200 rounded-full text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 shadow-inner transition-all text-slate-800 placeholder-slate-400"
             />
             {prompt && (
               <button
                 type="button"
                 onClick={() => setPrompt('')}
                 title="Clear prompt"
-                className="absolute right-9 p-1 text-slate-400 hover:text-slate-600 rounded-full"
+                className="absolute right-10 p-1 text-slate-400 hover:text-slate-600 rounded-full"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -351,7 +380,7 @@ const Header: React.FC = () => {
               onClick={() => void handleGenerate()}
               disabled={isLoading || !prompt.trim()}
               title={promptMode === 'edit' && circuit?.netlist ? 'Apply edit to circuit' : 'Generate circuit'}
-              className="absolute right-1.5 p-1.5 bg-blue-600 text-white hover:bg-blue-700 rounded-full transition-colors disabled:opacity-40 disabled:hover:bg-blue-600"
+              className="absolute right-1.5 p-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:from-blue-700 hover:to-indigo-700 rounded-full shadow-sm transition-all disabled:opacity-40"
             >
               {isLoading ? (
                 <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -551,15 +580,25 @@ const Header: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center justify-end space-x-2 min-w-[280px] relative">
+        <div className="flex items-center justify-end gap-1.5 shrink-0 relative">
+          <button
+            type="button"
+            onClick={() => setShowCircuitVerse(true)}
+            title="CircuitVerse: Browse & embed live digital logic simulations"
+            className="flex items-center px-2.5 py-1.5 text-xs font-medium rounded-lg border border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100 transition-colors"
+          >
+            <Cpu className="w-3.5 h-3.5 text-emerald-600 2xl:mr-1.5" />
+            <span className="hidden 2xl:inline">CircuitVerse</span>
+          </button>
+
           <button
             type="button"
             onClick={() => void handleOpenLogs()}
-            title="View structured LLM & simulation request logs"
+            title="Logs: View structured LLM & simulation request logs"
             className="flex items-center px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
           >
-            <ScrollText className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
-            Logs
+            <ScrollText className="w-3.5 h-3.5 text-slate-500 2xl:mr-1.5" />
+            <span className="hidden 2xl:inline">Logs</span>
           </button>
 
           <button
@@ -572,8 +611,8 @@ const Header: React.FC = () => {
                 : 'border-slate-200 text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <Lightbulb className="w-3.5 h-3.5 mr-1.5 text-amber-500" />
-            Examples
+            <Lightbulb className="w-3.5 h-3.5 text-amber-500 xl:mr-1.5" />
+            <span className="hidden xl:inline">Examples</span>
           </button>
 
           <div className="relative">
@@ -661,11 +700,11 @@ const Header: React.FC = () => {
           <button
             type="button"
             onClick={logout}
-            title={session ? `Signed in as ${session.name} (${session.email})` : 'Logout'}
+            title={session ? `Signed in as ${session.name} (${session.email}) — Click to logout` : 'Logout'}
             className="flex items-center px-2.5 py-1.5 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-colors"
           >
-            <LogOut className="w-3.5 h-3.5 mr-1" />
-            <span className="hidden xl:inline">Logout</span>
+            <LogOut className="w-3.5 h-3.5 2xl:mr-1" />
+            <span className="hidden 2xl:inline">Logout</span>
           </button>
         </div>
       </header>
@@ -708,6 +747,15 @@ const Header: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setLoadTab('samples500')}
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
+                    loadTab === 'samples500' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700'
+                  }`}
+                >
+                  500 Samples ({sampleCircuits500.length})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setLoadTab('saved')}
                   className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors ${
                     loadTab === 'saved' ? 'border-blue-600 text-blue-600' : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -732,9 +780,25 @@ const Header: React.FC = () => {
                   ))}
                 </div>
               )}
+              {loadTab === 'samples500' && (
+                <div className="flex items-center flex-wrap gap-1 pb-2">
+                  {sampleCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setSampleCategoryFilter(cat)}
+                      className={`px-2 py-0.5 text-[10px] font-semibold rounded-full transition-colors ${
+                        sampleCategoryFilter === cat ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {loadTab === 'templates' && (
+            {(loadTab === 'templates' || loadTab === 'samples500') && (
               <div className="p-3 border-b border-slate-100 bg-slate-50/50">
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -742,7 +806,11 @@ const Header: React.FC = () => {
                     type="text"
                     value={templateFilter}
                     onChange={(e) => setTemplateFilter(e.target.value)}
-                    placeholder={`Search ${CIRCUIT_TEMPLATES.length} circuits (e.g., voltage divider, 555 blinker, op-amp, rectifier)...`}
+                    placeholder={
+                      loadTab === 'samples500'
+                        ? `Search ${sampleCircuits500.length} validated sample circuits (e.g., 555, zener, op-amp, logic, 12V)...`
+                        : `Search ${CIRCUIT_TEMPLATES.length} circuits (e.g., voltage divider, 555 blinker, op-amp, rectifier)...`
+                    }
                     className="w-full pl-9 pr-8 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-400"
                   />
                   {templateFilter && (
@@ -759,7 +827,38 @@ const Header: React.FC = () => {
             )}
 
             <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-2.5 custom-scrollbar">
-              {loadTab === 'templates' ? (
+              {loadTab === 'samples500' ? (
+                filteredSamples500.length === 0 ? (
+                  <div className="col-span-2 text-center py-12 text-xs text-slate-400">
+                    No sample circuits match &ldquo;{templateFilter}&rdquo;.
+                  </div>
+                ) : (
+                  filteredSamples500.map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      onClick={async () => {
+                        const netlist = sample.netlist as CircuitNetlist;
+                        const model = await layoutNetlistWithElk(netlist);
+                        model.netlist = netlist;
+                        model.spiceNetlist = netlistToSpice(netlist);
+                        setPrompt(sample.prompt);
+                        loadValidateAndSimulate(model, { versionLabel: sample.title });
+                        setShowLoadModal(false);
+                      }}
+                      className="text-left p-3 border border-slate-200 rounded-xl hover:border-blue-400 hover:bg-blue-50/40 transition-all group"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-xs font-bold text-slate-800 group-hover:text-blue-700">{sample.title}</span>
+                        <span className="text-[9px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 shrink-0">
+                          {sample.category}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-500 line-clamp-2">{sample.prompt}</p>
+                    </button>
+                  ))
+                )
+              ) : loadTab === 'templates' ? (
                 filteredTemplates.length === 0 ? (
                   <div className="col-span-2 text-center py-12 text-xs text-slate-400">
                     No templates match &ldquo;{templateFilter}&rdquo;. Try another keyword or category.
@@ -941,6 +1040,8 @@ const Header: React.FC = () => {
           </div>
         </div>
       )}
+
+      <CircuitVerseModal open={showCircuitVerse} onClose={() => setShowCircuitVerse(false)} />
     </>
   );
 };

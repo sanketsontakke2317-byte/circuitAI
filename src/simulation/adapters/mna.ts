@@ -1051,6 +1051,12 @@ export const simulateCircuitMNA = (circuit: CircuitModel) => {
           nodePhasesDeg: Record<string, number>;
           netMagnitudes: Record<string, number>;
           netPhasesDeg: Record<string, number>;
+          bodeSweep?: {
+            frequenciesHz: number[];
+            labels: string[];
+            gainDb: number[];
+            phaseDeg: number[];
+          };
         }
       | undefined;
     let acPhasors: Complex[] | undefined;
@@ -1086,12 +1092,70 @@ export const simulateCircuitMNA = (circuit: CircuitModel) => {
             netVoltages[net.name] = cAbs(ph);
           }
         }
+
+        // Compute log-spaced Bode frequency sweep around the operating frequency
+        let outNodeIdx: number | null = null;
+        if (circuit.netlist) {
+          for (const key of ['VOUT', 'OUT', 'V_OUT', 'Vout']) {
+            const matchNet = circuit.netlist.nets.find((n) => n.name === key);
+            if (matchNet && matchNet.connections.length > 0) {
+              outNodeIdx = getNetNodeIndex(circuit, topo, matchNet.connections[0]);
+              break;
+            }
+          }
+        }
+        if (outNodeIdx === null || outNodeIdx === 0) {
+          const caps = circuit.components.filter((c) => c.type.includes('capacitor'));
+          const opamp = circuit.components.find((c) => c.type === 'opamp' || c.type === 'comparator');
+          if (opamp) {
+            outNodeIdx = topo.nodeMap[`${opamp.id}_out`] ?? null;
+          } else if (caps.length > 0) {
+            const cap = caps[caps.length - 1];
+            const tIdx = topo.nodeMap[`${cap.id}_top`] ?? topo.nodeMap[`${cap.id}_left`] ?? 0;
+            outNodeIdx = tIdx !== 0 ? tIdx : topo.nodeMap[`${cap.id}_bottom`] ?? topo.nodeMap[`${cap.id}_right`] ?? null;
+          }
+        }
+
+        let bodeSweep:
+          | { frequenciesHz: number[]; labels: string[]; gainDb: number[]; phaseDeg: number[] }
+          | undefined;
+        if (outNodeIdx !== null && outNodeIdx > 0) {
+          const vinAmp = Math.max(Math.abs(Number(acComp?.properties.voltage) || 1), 1e-6);
+          const minExp = Math.max(0, Math.floor(Math.log10(Math.max(1, freqHz))) - 2);
+          const maxExp = Math.min(7, minExp + 4);
+          const steps = 24;
+          const frequenciesHz: number[] = [];
+          const labels: string[] = [];
+          const gainDb: number[] = [];
+          const phaseDeg: number[] = [];
+          for (let i = 0; i <= steps; i++) {
+            const f = Math.pow(10, minExp + ((maxExp - minExp) * i) / steps);
+            const sweepRes = solveAcPhasor(circuit, topo, f);
+            const ph = sweepRes?.phasors[outNodeIdx] || { re: 0, im: 0 };
+            const mag = cAbs(ph);
+            const db = 20 * Math.log10(Math.max(mag / vinAmp, 1e-6));
+            const deg = (Math.atan2(ph.im, ph.re) * 180) / Math.PI;
+            frequenciesHz.push(Number(f.toFixed(2)));
+            labels.push(
+              f >= 1e6
+                ? `${(f / 1e6).toFixed(1)}MHz`
+                : f >= 1e3
+                  ? `${(f / 1e3).toFixed(f >= 1e4 ? 0 : 1)}kHz`
+                  : `${f.toFixed(0)}Hz`
+            );
+            gainDb.push(Number(db.toFixed(2)));
+            phaseDeg.push(Number(deg.toFixed(1)));
+          }
+          bodeSweep = { frequenciesHz, labels, gainDb, phaseDeg };
+        }
+
         acAnalysis = {
           frequencyHz: freqHz,
           nodeMagnitudes,
           nodePhasesDeg,
           netMagnitudes,
           netPhasesDeg,
+          bodeSweep,
         };
       }
     }

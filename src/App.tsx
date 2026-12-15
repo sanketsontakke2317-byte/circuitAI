@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import MainLayout from './components/layout/MainLayout';
 import AuthPage, { type AuthMode } from './components/pages/AuthPage';
 import LandingPage from './components/pages/LandingPage';
@@ -13,14 +13,10 @@ function AppRouter() {
   const { isAuthenticated } = useAuth();
   const [view, setView] = useState<AppView>(() => (isAuthenticated ? 'workspace' : 'landing'));
 
-  // Protect workspace route: redirect unauthorized users to login
-  useEffect(() => {
-    if (!isAuthenticated && view === 'workspace') {
-      setView('login');
-    }
-  }, [isAuthenticated, view]);
+  // Protect workspace route without cascading setState inside useEffect
+  const effectiveView: AppView = !isAuthenticated && view === 'workspace' ? 'login' : view;
 
-  if (view === 'workspace' && isAuthenticated) {
+  if (effectiveView === 'workspace') {
     return (
       <AppProvider>
         <div className="w-full h-screen bg-gray-50 flex flex-col text-gray-900 font-sans overflow-hidden">
@@ -30,11 +26,11 @@ function AppRouter() {
     );
   }
 
-  if (view === 'login' || view === 'signup') {
-    const initialMode: AuthMode = view === 'signup' ? 'signup' : 'login';
+  if (effectiveView === 'login' || effectiveView === 'signup') {
+    const initialMode: AuthMode = effectiveView === 'signup' ? 'signup' : 'login';
     return (
       <AuthPage
-        key={view}
+        key={effectiveView}
         initialMode={initialMode}
         onSuccess={() => setView('workspace')}
         onBackHome={() => setView('landing')}

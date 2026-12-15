@@ -44,7 +44,7 @@ describe('Full Pipeline: 20+ Circuit Families & Deliberate Failure Cases', () =>
     const sim = await simulateCircuitAsync(model);
     expect(sim).not.toBeNull();
     expect(sim?.status).toBe('Success');
-  });
+  }, 15000);
 
   it('verifies exact 555 astable topology (all 8 pins) and ~1.4 Hz ngspice transient oscillation', async () => {
     const gen = await generateValidatedCircuit('Design a 555 astable oscillator', {

@@ -8,6 +8,7 @@ const Sidebar: React.FC = () => {
   const { setPendingComponent, pendingComponent } = useAppContext();
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<ComponentCategory | 'All'>('All');
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -30,8 +31,8 @@ const Sidebar: React.FC = () => {
   };
 
   const filteredComponents = useMemo(
-    () => searchComponents(searchQuery, activeCategory),
-    [searchQuery, activeCategory]
+    () => searchComponents(searchQuery, activeCategory, verifiedOnly),
+    [searchQuery, activeCategory, verifiedOnly]
   );
 
   const groupedComponents = useMemo(() => {
@@ -102,7 +103,7 @@ const Sidebar: React.FC = () => {
   };
 
   return (
-    <aside className="w-[272px] bg-white border-r border-slate-200 flex flex-col h-full shrink-0">
+    <aside className="w-[244px] bg-white border-r border-slate-200 flex flex-col h-full shrink-0">
       <div className="p-3 border-b border-slate-100">
         <div className="flex justify-between items-center mb-2.5">
           <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wider">Components</h2>
@@ -134,7 +135,7 @@ const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex px-3 py-2 space-x-1 overflow-x-auto border-b border-slate-100 scrollbar-hide shrink-0">
+      <div className="flex flex-wrap gap-1 px-3 py-2 border-b border-slate-100 shrink-0">
         {(['All', 'Basic', 'Passive', 'Active', 'IC'] as const).map((cat) => (
           <button
             key={cat}
@@ -149,6 +150,18 @@ const Sidebar: React.FC = () => {
             {cat}
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setVerifiedOnly((v) => !v)}
+          title="Show only SPICE & ERC verified parts from the canonical 25-part library"
+          className={`px-2 py-1 text-[10px] font-semibold rounded-full transition-colors whitespace-nowrap border ${
+            verifiedOnly
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+              : 'text-emerald-700 border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100'
+          }`}
+        >
+          SPICE
+        </button>
       </div>
 
       {pendingDef && (
@@ -187,8 +200,8 @@ const Sidebar: React.FC = () => {
                     <button
                       key={comp.id}
                       type="button"
-                      title={`${comp.name} (${comp.kicadSymbol}) — Drag or click to place`}
-                      className={`border rounded-lg p-2 flex flex-col items-center justify-center cursor-pointer transition-all text-center ${
+                      title={`${comp.name} (${comp.kicadSymbol})${comp.spiceVerified ? ' • SPICE & ERC verified' : ''} — Drag or click to place`}
+                      className={`relative border rounded-lg p-2 flex flex-col items-center justify-center cursor-pointer transition-all text-center ${
                         isPending
                           ? 'border-blue-500 bg-blue-50 ring-2 ring-blue-500/20 shadow-sm'
                           : 'border-slate-100 bg-white hover:border-blue-300 hover:bg-blue-50/40 hover:shadow-sm'
@@ -197,6 +210,12 @@ const Sidebar: React.FC = () => {
                       onDragStart={(e) => onDragStart(e, comp.id)}
                       onClick={() => setPendingComponent(isPending ? null : comp.id)}
                     >
+                      {comp.spiceVerified && (
+                        <span
+                          title="SPICE & ERC verified"
+                          className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500"
+                        />
+                      )}
                       <div className="w-7 h-7 flex items-center justify-center mb-1 text-slate-700">
                         {renderBadgeIcon(comp)}
                       </div>

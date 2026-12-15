@@ -70,6 +70,13 @@ describe('Step 6: End-to-End Prompt -> ERC -> Auto-Layout -> SPICE/MNA Simulatio
     // At fc = 1 / (2*pi*1590*100nF) = 1001 Hz, |Vout| = Vin / sqrt(2) ≈ 3.536 V (-3 dB)
     expect(sim.vout).toBeCloseTo(3.54, 1);
     expect(sim.acAnalysis?.netPhasesDeg?.VOUT).toBeCloseTo(-45, 0);
+    const bode = sim.acAnalysis?.bodeSweep;
+    expect(bode).toBeDefined();
+    if (!bode) return;
+    expect(bode.gainDb.length).toBeGreaterThan(10);
+    // Low-pass filter: passband gain (~0 dB) > stopband gain (< -20 dB)
+    expect(bode.gainDb[0]).toBeGreaterThan(-1);
+    expect(bode.gainDb[bode.gainDb.length - 1]).toBeLessThan(-20);
     const peakWaveOut = Math.max(...(sim.waveforms?.voutData || [0]));
     expect(peakWaveOut).toBeGreaterThan(3.0);
   });

@@ -35,10 +35,17 @@ describe('ELK.js Layout + ngspice WASM Simulation', () => {
     expect(erc.valid).toBe(true);
 
     const model = await layoutNetlistWithElk(NE555_ASTABLE);
-    expect(model.components.some((c) => c.id === 'U1' && c.type === 'timer555')).toBe(true);
-    // Local ground symbols should replace long return wires
+    const v1 = model.components.find((c) => c.id === 'V1')!;
+    const u1 = model.components.find((c) => c.id === 'U1')!;
+    const rl = model.components.find((c) => c.id === 'RL')!;
+    expect(u1.type).toBe('timer555');
+    // Supply on the left, IC/loads to the right, shunt load resistor oriented vertically
+    expect(v1.position.x).toBeLessThan(u1.position.x);
+    expect(rl.type).toBe('resistorVertical');
+    // Local ground symbols should replace long return wires and sit below components
     const localGrounds = model.components.filter((c) => c.type === 'ground');
     expect(localGrounds.length).toBeGreaterThanOrEqual(4);
+    expect(localGrounds.every((g) => g.position.y > v1.position.y)).toBe(true);
 
     // Every signal wire from ELK should have routedPoints
     const signalWires = model.connections.filter((c) => c.netName !== 'GND');

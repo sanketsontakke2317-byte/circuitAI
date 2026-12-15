@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAppContext, type SimulationTabName } from '../../context/AppContext';
 import { formatCircuitError } from '../../circuit/errors/circuitErrors';
+import { checkComponentRatings } from '../../database/componentsDb';
 import { exportSimulationCsv } from '../../simulation/export/exporters';
 import { triggerFileDownload } from '../../simulation/export/browserExport';
 import {
@@ -59,6 +60,7 @@ const TABS: Array<{ name: SimulationTabName; icon: React.ComponentType<{ classNa
 const SimulationPanel: React.FC = () => {
   const { circuit, simulationResults, activeSimulationTab, setActiveSimulationTab } = useAppContext();
   const [expanded, setExpanded] = useState(false);
+  const [waveformMode, setWaveformMode] = useState<'time' | 'bode'>('time');
 
   if (!simulationResults) {
     return (
@@ -118,6 +120,7 @@ const SimulationPanel: React.FC = () => {
   const vout = simulationResults.vout || 0;
   const currentMa = simulationResults.totalCurrentMa ?? totalCurrent * 1000;
   const powerMw = simulationResults.totalPowerMw ?? totalPower * 1000;
+  const ratingWarnings = checkComponentRatings(circuit, simulationResults);
 
   const wf = simulationResults.waveforms;
   const vinData: number[] = wf?.vinData || [vin, vin, vin, vin, vin, vin];
@@ -166,6 +169,64 @@ const SimulationPanel: React.FC = () => {
         title: { display: true, text: 'Voltage (V)', font: { size: 10 } },
       },
       x: { title: { display: true, text: wf?.xLabel || 'Time (s)', font: { size: 10 } } },
+    },
+  };
+
+  const bodeSweep = simulationResults.acAnalysis?.bodeSweep as
+    | { frequenciesHz: number[]; labels: string[]; gainDb: number[]; phaseDeg: number[] }
+    | undefined;
+  const showBode = Boolean(bodeSweep) && waveformMode === 'bode';
+
+  const bodeChartData = bodeSweep
+    ? {
+        labels: bodeSweep.labels,
+        datasets: [
+          {
+            label: 'Gain (dB)',
+            data: bodeSweep.gainDb,
+            borderColor: '#2563eb',
+            backgroundColor: '#2563eb',
+            borderWidth: 2,
+            pointRadius: 2,
+            tension: 0.25,
+            yAxisID: 'y',
+          },
+          {
+            label: 'Phase (°)',
+            data: bodeSweep.phaseDeg,
+            borderColor: '#f97316',
+            backgroundColor: '#f97316',
+            borderWidth: 1.5,
+            borderDash: [4, 3],
+            pointRadius: 0,
+            tension: 0.25,
+            yAxisID: 'y1',
+          },
+        ],
+      }
+    : chartData;
+
+  const bodeChartOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {
+      legend: {
+        position: 'top' as const,
+        align: 'end' as const,
+        labels: { boxWidth: 12, usePointStyle: true, pointStyle: 'line', font: { size: 10 } },
+      },
+    },
+    scales: {
+      y: {
+        position: 'left' as const,
+        title: { display: true, text: 'Gain (dB)', font: { size: 10 } },
+      },
+      y1: {
+        position: 'right' as const,
+        grid: { drawOnChartArea: false },
+        title: { display: true, text: 'Phase (°)', font: { size: 10 } },
+      },
+      x: { title: { display: true, text: 'Frequency', font: { size: 10 } } },
     },
   };
 
@@ -337,10 +398,36 @@ const SimulationPanel: React.FC = () => {
       ) : activeSimulationTab === 'Waveforms' ? (
         <div className="flex-1 p-3 bg-slate-50/40 flex flex-col min-h-0">
           <div className="flex-1 bg-white border border-slate-200 rounded-xl p-3 flex flex-col shadow-sm min-h-0">
-            <div className="flex justify-between items-center mb-1.5">
-              <h3 className="text-[11px] font-bold text-slate-800">
-                Oscilloscope Waveform ({circuit?.analysisType?.toUpperCase() || 'DC'})
-              </h3>
+            <div className="flex justify-between items-center mb-1.5 gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-[11px] font-bold text-slate-800">
+                  {showBode
+                    ? 'AC Bode Plot (Gain & Phase)'
+                    : `Oscilloscope Waveform (${circuit?.analysisType?.toUpperCase() || 'DC'})`}
+                </h3>
+                {bodeSweep && (
+                  <div className="inline-flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setWaveformMode('time')}
+                      className={`px-2 py-0.5 rounded ${
+                        !showBode ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      Time Domain
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWaveformMode('bode')}
+                      className={`px-2 py-0.5 rounded ${
+                        showBode ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                      }`}
+                    >
+                      Bode Plot
+                    </button>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={handleDownloadCsv}
@@ -352,14 +439,34 @@ const SimulationPanel: React.FC = () => {
               </button>
             </div>
             <div className="flex-1 relative min-h-0">
-              <Line data={chartData} options={chartOptions} />
+              <Line data={showBode ? bodeChartData : chartData} options={showBode ? bodeChartOptions : chartOptions} />
             </div>
           </div>
         </div>
       ) : activeSimulationTab === 'Analysis' ? (
         <div className="flex-1 overflow-y-auto p-4 bg-slate-50/40 custom-scrollbar">
-          <div className="max-w-4xl mx-auto bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-            <table className="w-full text-left text-[11px]">
+          <div className="max-w-4xl mx-auto space-y-3">
+            {ratingWarnings.length > 0 ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900">
+                <div className="font-bold text-amber-800 mb-1">
+                  Component Datasheet Rating Warnings ({ratingWarnings.length})
+                </div>
+                <ul className="space-y-0.5 list-disc list-inside">
+                  {ratingWarnings.map((w, idx) => (
+                    <li key={`${w.componentId}-${w.metric}-${idx}`} className={w.severity === 'exceeded' ? 'text-red-700 font-semibold' : ''}>
+                      {w.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-3 py-2 text-[11px] text-emerald-800 flex items-center gap-2">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>All components operating within 80% datasheet safety margins.</span>
+              </div>
+            )}
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+              <table className="w-full text-left text-[11px]">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="py-2 px-3">Component</th>
@@ -386,7 +493,8 @@ const SimulationPanel: React.FC = () => {
                     );
                   })}
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
       ) : (
